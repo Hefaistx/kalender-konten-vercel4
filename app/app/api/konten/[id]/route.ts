@@ -60,7 +60,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       WHERE ka.konten_id = $1 ORDER BY ka.created_at
     `, [id]);
 
-    return NextResponse.json({ ...rows[0], platform_ids, target_insights: targetInsights, properti, uploads, approvals });
+    const linkSubmissions = await query(`
+      SELECT kls.*, u.name AS submitted_by_name
+      FROM konten_link_submissions kls
+      LEFT JOIN users u ON u.id = kls.submitted_by_user_id
+      WHERE kls.konten_id = $1 ORDER BY kls.created_at
+    `, [id]);
+
+    return NextResponse.json({ ...rows[0], platform_ids, target_insights: targetInsights, properti, uploads, approvals, link_submissions: linkSubmissions });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });

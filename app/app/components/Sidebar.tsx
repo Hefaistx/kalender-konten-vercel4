@@ -5,16 +5,19 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 const USERS = [
-  { id: 1, name: 'Anggri',        label: 'Tim Multimedia', initials: 'AG', color: 'bg-blue-500' },
-  { id: 2, name: 'Putri',         label: 'Tim Sosmed',     initials: 'PT', color: 'bg-emerald-500' },
-  { id: 3, name: 'Sikin',         label: 'Tim Sosmed',     initials: 'SK', color: 'bg-violet-500' },
-  { id: 4, name: 'Dede Kurniawan', label: 'Manager',   initials: 'DK', color: 'bg-amber-500' },
-  { id: 5, name: 'Eka Saputra',   label: 'Head',       initials: 'ES', color: 'bg-rose-500' },
+  { id: 1, name: 'Anggri',         label: 'Tim Multimedia',        initials: 'AG', color: 'bg-blue-500' },
+  { id: 2, name: 'Putri',          label: 'Tim Sosmed',            initials: 'PT', color: 'bg-emerald-500' },
+  { id: 3, name: 'Sikin',          label: 'Tim Sosmed',            initials: 'SK', color: 'bg-violet-500' },
+  { id: 4, name: 'Dede Kurniawan', label: 'Manager SMBD',          initials: 'DK', color: 'bg-amber-500' },
+  { id: 5, name: 'Eka Saputra',    label: 'Head Multimedia',       initials: 'ES', color: 'bg-rose-500' },
+  { id: 6, name: 'Rian Pratama',   label: 'Head Digital Marketing', initials: 'RP', color: 'bg-cyan-600' },
 ];
 
 const USER_ROLES: Record<number, string> = {
-  1: 'tim_multimedia', 2: 'tim_sosmed', 3: 'tim_sosmed', 4: 'manager', 5: 'head',
+  1: 'tim_multimedia', 2: 'tim_sosmed', 3: 'tim_sosmed', 4: 'manager_smbd', 5: 'head_multimedia', 6: 'head_dm',
 };
+
+const APPROVAL_ROLES = ['head_multimedia', 'head_dm', 'manager_smbd'];
 
 const NAV_BASE = [
   {
@@ -62,7 +65,7 @@ export default function Sidebar() {
 
   const active = USERS.find(u => u.id === activeId);
   const activeRole = activeId ? (USER_ROLES[activeId] ?? '') : '';
-  const isApprover = activeRole === 'head' || activeRole === 'manager';
+  const isApprover = APPROVAL_ROLES.includes(activeRole);
   const NAV = isApprover
     ? [
         ...NAV_BASE.slice(0, 1),

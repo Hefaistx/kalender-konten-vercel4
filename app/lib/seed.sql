@@ -2,8 +2,9 @@ INSERT INTO users (name, role) VALUES
   ('Anggri', 'tim_multimedia'),
   ('Putri',  'tim_sosmed'),
   ('Sikin',  'tim_sosmed'),
-  ('Dede',   'manager'),
-  ('Eka',    'head');
+  ('Dede',   'manager_smbd'),
+  ('Eka',    'head_multimedia'),
+  ('Rian',   'head_dm');
 
 INSERT INTO master_akun (nama) VALUES
   ('DP'),

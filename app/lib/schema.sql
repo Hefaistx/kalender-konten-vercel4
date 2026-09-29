@@ -2,6 +2,7 @@ DROP TABLE IF EXISTS konten_platform CASCADE;
 DROP TABLE IF EXISTS konten_target_insights CASCADE;
 DROP TABLE IF EXISTS konten_properti CASCADE;
 DROP TABLE IF EXISTS konten_approvals CASCADE;
+DROP TABLE IF EXISTS konten_link_submissions CASCADE;
 DROP TABLE IF EXISTS konten_uploads CASCADE;
 DROP TABLE IF EXISTS konten CASCADE;
 DROP TABLE IF EXISTS master_jenis_konten_pic CASCADE;
@@ -110,12 +111,24 @@ CREATE TABLE konten_uploads (
   created_at       TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE konten_link_submissions (
+  id                    SERIAL PRIMARY KEY,
+  konten_id             INT REFERENCES konten(id) ON DELETE CASCADE,
+  tahap                 INT NOT NULL,
+  link                  TEXT NOT NULL,
+  submitted_by_user_id  INT REFERENCES users(id),
+  created_at            TIMESTAMPTZ DEFAULT NOW()
+);
+
 CREATE TABLE konten_approvals (
   id               SERIAL PRIMARY KEY,
   konten_id        INT REFERENCES konten(id) ON DELETE CASCADE,
   approver_user_id INT REFERENCES users(id),
+  submission_id    INT REFERENCES konten_link_submissions(id),
+  tahap            INT,
   tipe             VARCHAR(30) NOT NULL,
   action           VARCHAR(10) NOT NULL,
   alasan           TEXT,
+  foto_revisi      TEXT,
   created_at       TIMESTAMPTZ DEFAULT NOW()
 );

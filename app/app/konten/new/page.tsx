@@ -99,7 +99,7 @@ export default function NewKontenPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    const USER_ROLES: Record<string, string> = { '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager', '5': 'head' };
+    const USER_ROLES: Record<string, string> = { '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm' };
     const uid = localStorage.getItem('active_user_id') ?? '';
     if (USER_ROLES[uid] === 'tim_sosmed') { router.replace('/konten'); return; }
 
