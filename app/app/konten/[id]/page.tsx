@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
-import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, isRejectedStatus } from '@/lib/pic-utils';
+import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, canEditKonten, isRejectedStatus } from '@/lib/pic-utils';
 
 const USER_ROLES: Record<string, string> = {
   '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
@@ -270,6 +270,15 @@ export default function KontenDetailPage() {
   ].sort((x, y) => new Date(x.created_at).getTime() - new Date(y.created_at).getTime());
 
   const latestSosmedUpload = [...konten.uploads].reverse().find(u => u.tipe === 'sosmed');
+  const latestLinkSubmission = [...konten.link_submissions].reverse()[0];
+  const firstLinkSubmission = [...konten.link_submissions].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())[0];
+  const finalApprovalDecision = konten.approvals.find(a => a.tahap === 3 && a.action === 'approve');
+  const finalApprovedSubmission = finalApprovalDecision
+    ? konten.link_submissions.find(s => s.id === finalApprovalDecision.submission_id)
+    : undefined;
+  const showFirstLink = konten.link_submissions.length > 1
+    && firstLinkSubmission
+    && firstLinkSubmission.id !== (finalApprovedSubmission?.id ?? latestLinkSubmission?.id);
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
@@ -287,7 +296,7 @@ export default function KontenDetailPage() {
             </p>
           </div>
           <div className="flex gap-2 shrink-0">
-            {['to_do', 'on_progress'].includes(status) && (
+            {canEditKonten(status, latestSosmedUpload?.created_at) && (
               <button
                 onClick={() => router.push(`/konten/${id}/edit`)}
                 className="px-4 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
@@ -440,6 +449,46 @@ export default function KontenDetailPage() {
                 <p className="text-sm text-slate-700 whitespace-pre-wrap">{konten.materi || '-'}</p>
               </div>
 
+              {showFirstLink && firstLinkSubmission && (
+                <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
+                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Awal</p>
+                  <a
+                    href={firstLinkSubmission.link.startsWith('http') ? firstLinkSubmission.link : `https://${firstLinkSubmission.link}`}
+                    target="_blank" rel="noopener noreferrer"
+                    className="text-blue-600 hover:underline text-sm flex items-center gap-1 break-all"
+                  >
+                    🔗 {firstLinkSubmission.link}
+                  </a>
+                  <p className="text-slate-400 text-xs mt-1">Tahap {firstLinkSubmission.tahap} · {STAGE_LABELS[firstLinkSubmission.tahap]} · oleh {formatUserLabel(firstLinkSubmission.submitted_by_name)}</p>
+                </div>
+              )}
+
+              {finalApprovedSubmission ? (
+                <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
+                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Final (Disetujui Manager SMBD)</p>
+                  <a
+                    href={finalApprovedSubmission.link.startsWith('http') ? finalApprovedSubmission.link : `https://${finalApprovedSubmission.link}`}
+                    target="_blank" rel="noopener noreferrer"
+                    className="text-blue-600 hover:underline text-sm flex items-center gap-1 break-all"
+                  >
+                    🔗 {finalApprovedSubmission.link}
+                  </a>
+                  <p className="text-slate-400 text-xs mt-1">oleh {formatUserLabel(finalApprovedSubmission.submitted_by_name)}</p>
+                </div>
+              ) : latestLinkSubmission && (
+                <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
+                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Pengerjaan Konten</p>
+                  <a
+                    href={latestLinkSubmission.link.startsWith('http') ? latestLinkSubmission.link : `https://${latestLinkSubmission.link}`}
+                    target="_blank" rel="noopener noreferrer"
+                    className="text-blue-600 hover:underline text-sm flex items-center gap-1 break-all"
+                  >
+                    🔗 {latestLinkSubmission.link}
+                  </a>
+                  <p className="text-slate-400 text-xs mt-1">Tahap {latestLinkSubmission.tahap} · {STAGE_LABELS[latestLinkSubmission.tahap]} · oleh {formatUserLabel(latestLinkSubmission.submitted_by_name)}</p>
+                </div>
+              )}
+
               {canSubmit && (
                 <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
                   <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
@@ -500,25 +549,6 @@ export default function KontenDetailPage() {
                 </div>
               )}
 
-              {isPendingApprovalForRole && (
-                <div className="border-t border-slate-100 pt-4 flex justify-end gap-2">
-                  <button
-                    onClick={() => { setRejectModal(true); setRejectAlasan(''); setRejectFoto(''); setRejectError(''); }}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-red-50 hover:bg-red-100 border border-red-300 text-red-600 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-                    Tolak / Minta Revisi
-                  </button>
-                  <button
-                    onClick={doApprove}
-                    disabled={approveLoading}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
-                    {approveLoading ? 'Menyimpan...' : `Approve (${currentStage?.label ?? ''})`}
-                  </button>
-                </div>
-              )}
             </div>
           </Section>
 
@@ -529,8 +559,7 @@ export default function KontenDetailPage() {
                   <tr className="bg-blue-900 text-white text-left">
                     <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide w-14">Tahap</th>
                     <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide">Approver</th>
-                    <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide">Total Pengajuan</th>
-                    <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide">Ditolak</th>
+                    <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide">Total Revisi</th>
                     <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide">Status</th>
                     <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide w-8"></th>
                   </tr>
@@ -547,9 +576,6 @@ export default function KontenDetailPage() {
                         >
                           <td className="px-3 py-2.5 text-slate-500 align-top">{s.tahap}</td>
                           <td className="px-3 py-2.5 text-slate-700 font-medium align-top whitespace-nowrap">{s.approverLabel}</td>
-                          <td className="px-3 py-2.5 align-top whitespace-nowrap text-slate-700">
-                            {hasAttempts ? s.attempts.length : <span className="text-slate-400">-</span>}
-                          </td>
                           <td className="px-3 py-2.5 align-top whitespace-nowrap">
                             {s.rejectCount > 0 ? <span className="text-red-600 font-semibold">{s.rejectCount}</span> : <span className="text-slate-400">-</span>}
                           </td>
@@ -566,7 +592,7 @@ export default function KontenDetailPage() {
                         </tr>
                         {isOpen && (
                           <tr>
-                            <td colSpan={6} className="px-3 py-3 bg-slate-50">
+                            <td colSpan={5} className="px-3 py-3 bg-slate-50">
                               <div className="space-y-2.5">
                                 {s.attempts.map(a => (
                                   <div key={a.submission?.id ?? a.no} className="bg-white border border-slate-200 rounded-lg px-3 py-2.5">
@@ -621,6 +647,26 @@ export default function KontenDetailPage() {
               </table>
             </div>
           </Section>
+
+          {isPendingApprovalForRole && (
+            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex justify-end gap-2">
+              <button
+                onClick={() => { setRejectModal(true); setRejectAlasan(''); setRejectFoto(''); setRejectError(''); }}
+                className="flex items-center gap-1.5 px-4 py-2 bg-red-50 hover:bg-red-100 border border-red-300 text-red-600 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                Tolak / Minta Revisi
+              </button>
+              <button
+                onClick={doApprove}
+                disabled={approveLoading}
+                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                {approveLoading ? 'Menyimpan...' : `Approve (${currentStage?.label ?? ''})`}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right sidebar */}

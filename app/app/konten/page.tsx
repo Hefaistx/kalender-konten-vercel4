@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
-import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, isRejectedStatus } from '@/lib/pic-utils';
+import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, isRejectedStatus } from '@/lib/pic-utils';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
 type Konten = {
@@ -26,6 +26,7 @@ type Konten = {
   materi: string | null;
   target_insight_nama: string | null;
   link_konten: string | null;
+  done_at: string | null;
 };
 
 type Platform = { id: number; nama: string };
@@ -1143,7 +1144,7 @@ export default function KontenPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                       </svg>
                     </Link>
-                    {['to_do', 'on_progress'].includes(k.workflow_status) && (
+                    {canEditKonten(k.workflow_status, k.done_at) && (
                       <Link
                         href={`/konten/${k.id}/edit`}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"

@@ -48,6 +48,12 @@ const ROLE_STATUSES: Record<string, string[]> = {
   manager_smbd: ['pending_manager_smbd'],
 };
 
+const ALL_PROSES_STATUSES = [
+  'pending_head_multimedia', 'rejected_head_multimedia',
+  'pending_head_dm', 'rejected_head_dm',
+  'pending_manager_smbd', 'rejected_manager_smbd',
+];
+
 function buildLokasiStr(tipe: string | null, kota: string | null, properti_nama: string | null): string {
   if (!tipe) return '-';
   if (tipe === 'global') return 'Global';
@@ -156,6 +162,7 @@ export default function ApprovalPage() {
   const [allAkun, setAllAkun] = useState<string[]>([]);
   const [allTargetInsight, setAllTargetInsight] = useState<string[]>([]);
   const [platforms, setPlatforms] = useState<Platform[]>([]);
+  const [approvalTab, setApprovalTab] = useState<'tugas-saya' | 'semua-proses'>('tugas-saya');
 
   function loadData(uid: string) {
     setUserId(uid);
@@ -179,7 +186,7 @@ export default function ApprovalPage() {
   }, []);
 
 
-  const validStatuses = ROLE_STATUSES[role] ?? [];
+  const validStatuses = approvalTab === 'semua-proses' ? ALL_PROSES_STATUSES : (ROLE_STATUSES[role] ?? []);
   const safeList = Array.isArray(list) ? list : [];
   const displayTasks = safeList.filter(k => validStatuses.includes(k.workflow_status));
 
@@ -252,10 +259,32 @@ export default function ApprovalPage() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Approval{STAGE_BY_ROLE[role] ? ` · ${STAGE_BY_ROLE[role].label}` : ''}</h1>
         <p className="text-sm text-slate-400 mt-0.5">
-          {displayTasks.length > 0
-            ? `${displayTasks.length} konten menunggu approval`
-            : 'Tidak ada konten menunggu approval'}
+          {approvalTab === 'semua-proses'
+            ? `${displayTasks.length} konten sedang berjalan di semua tahap approval`
+            : displayTasks.length > 0
+              ? `${displayTasks.length} konten menunggu approval`
+              : 'Tidak ada konten menunggu approval'}
         </p>
+      </div>
+
+      {/* Tab: Tugas Saya / Semua Proses */}
+      <div className="flex gap-1.5 mb-5">
+        <button
+          onClick={() => { setApprovalTab('tugas-saya'); setCurrentPage(1); }}
+          className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+            approvalTab === 'tugas-saya' ? 'bg-blue-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-600 hover:border-blue-300 hover:text-slate-800'
+          }`}
+        >
+          Tugas Saya
+        </button>
+        <button
+          onClick={() => { setApprovalTab('semua-proses'); setCurrentPage(1); }}
+          className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+            approvalTab === 'semua-proses' ? 'bg-blue-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-600 hover:border-blue-300 hover:text-slate-800'
+          }`}
+        >
+          Semua Proses
+        </button>
       </div>
 
       {/* Filter accordion */}
@@ -400,7 +429,9 @@ export default function ApprovalPage() {
             </svg>
           </div>
           <p className="font-semibold text-slate-700">Semua beres!</p>
-          <p className="text-sm text-slate-400 mt-1">Tidak ada konten yang menunggu review saat ini.</p>
+          <p className="text-sm text-slate-400 mt-1">
+            {approvalTab === 'semua-proses' ? 'Tidak ada konten yang sedang berjalan di proses approval.' : 'Tidak ada konten yang menunggu review saat ini.'}
+          </p>
         </div>
       ) : (
         <>

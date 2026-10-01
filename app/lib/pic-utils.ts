@@ -34,6 +34,16 @@ export function canSubmitLink(status: string): boolean {
   return status === 'on_progress' || isRejectedStatus(status);
 }
 
+const EDIT_LOCK_DAYS = 30;
+
+export function canEditKonten(status: string, doneAt: string | null | undefined): boolean {
+  if (status === 'to_do' || status === 'on_progress') return true;
+  if (status !== 'done') return false;
+  if (!doneAt) return true;
+  const elapsedDays = (Date.now() - new Date(doneAt).getTime()) / (1000 * 60 * 60 * 24);
+  return elapsedDays >= EDIT_LOCK_DAYS;
+}
+
 export function formatPicLabel(nama: string | null | undefined): string {
   if (!nama) return '-';
   const jabatan = PIC_JABATAN[nama];
