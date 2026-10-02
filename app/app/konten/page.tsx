@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
-import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, isRejectedStatus } from '@/lib/pic-utils';
+import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus } from '@/lib/pic-utils';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
 type Konten = {
@@ -26,7 +26,6 @@ type Konten = {
   materi: string | null;
   target_insight_nama: string | null;
   link_konten: string | null;
-  done_at: string | null;
 };
 
 type Platform = { id: number; nama: string };
@@ -154,9 +153,9 @@ const EXPORTER_NAMES: Record<string, string> = {
   '1': 'Anggri - Tim Video',
   '2': 'Putri - Tim Desain',
   '3': 'Sikin - Tim Desain',
-  '4': 'Dede Kurniawan - Manager SMBD',
-  '5': 'Eka Saputra - Head Multimedia',
-  '6': 'Rian Pratama - Head Digital Marketing',
+  '4': 'Fadli Hartanto - Manager SMBD',
+  '5': 'Ridlo S. Nugroho - Head Multimedia',
+  '6': 'Saskia Ekky - Head Digital Marketing',
 };
 
 const HARI_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -1144,7 +1143,7 @@ export default function KontenPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                       </svg>
                     </Link>
-                    {canEditKonten(k.workflow_status, k.done_at) && (
+                    {canEditKonten(k.workflow_status) && (
                       <Link
                         href={`/konten/${k.id}/edit`}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
@@ -1156,6 +1155,7 @@ export default function KontenPage() {
                         </svg>
                       </Link>
                     )}
+                    {canDeleteKonten(k.workflow_status) && (
                     <button
                       onClick={() => doDelete(k.id)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
@@ -1166,6 +1166,7 @@ export default function KontenPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                       </svg>
                     </button>
+                    )}
                     {APPROVAL_ROLES.includes(role) && !['cancelled', 'done', 'taken_down'].includes(k.workflow_status) && (
                       <button
                         onClick={() => doCancel(k.id)}

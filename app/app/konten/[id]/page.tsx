@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
-import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, canEditKonten, isRejectedStatus } from '@/lib/pic-utils';
+import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus } from '@/lib/pic-utils';
 
 const USER_ROLES: Record<string, string> = {
   '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
@@ -224,7 +224,7 @@ export default function KontenDetailPage() {
     }
     attempts.forEach((a, i) => { a.no = i + 1; });
 
-    const rejectCount = attempts.filter(a => a.decision?.action === 'reject').length;
+    const revisiCount = Math.max(0, attempts.length - 1);
     const lastAttempt = attempts[attempts.length - 1];
 
     let label: string, color: string;
@@ -233,7 +233,7 @@ export default function KontenDetailPage() {
     else if (lastAttempt.decision.action === 'approve') { label = 'Disetujui'; color = 'bg-emerald-100 text-emerald-700'; }
     else { label = 'Ditolak'; color = 'bg-red-100 text-red-700'; }
 
-    return { tahap, label, color, approverLabel: STAGE_LABELS[tahap], attempts, rejectCount };
+    return { tahap, label, color, approverLabel: STAGE_LABELS[tahap], attempts, revisiCount };
   });
   const lokasiCount = konten.properti?.length ?? 0;
 
@@ -265,20 +265,13 @@ export default function KontenDetailPage() {
       badgeClass: a.action === 'approve' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700',
       title: a.action === 'approve' ? 'Approval disetujui' : 'Approval ditolak, perlu revisi',
       subtitle: `Oleh ${formatUserLabel(a.approver_name)}`,
-      note: [a.alasan, a.foto_revisi ? `Foto revisi: ${a.foto_revisi}` : null].filter(Boolean).join(' — ') || undefined,
+      note: [a.alasan, a.foto_revisi ? '📷 Ada foto revisi (lihat di Ringkasan Approval per Tahap)' : null].filter(Boolean).join(' — ') || undefined,
     })),
   ].sort((x, y) => new Date(x.created_at).getTime() - new Date(y.created_at).getTime());
 
   const latestSosmedUpload = [...konten.uploads].reverse().find(u => u.tipe === 'sosmed');
   const latestLinkSubmission = [...konten.link_submissions].reverse()[0];
   const firstLinkSubmission = [...konten.link_submissions].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())[0];
-  const finalApprovalDecision = konten.approvals.find(a => a.tahap === 3 && a.action === 'approve');
-  const finalApprovedSubmission = finalApprovalDecision
-    ? konten.link_submissions.find(s => s.id === finalApprovalDecision.submission_id)
-    : undefined;
-  const showFirstLink = konten.link_submissions.length > 1
-    && firstLinkSubmission
-    && firstLinkSubmission.id !== (finalApprovedSubmission?.id ?? latestLinkSubmission?.id);
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
@@ -296,7 +289,7 @@ export default function KontenDetailPage() {
             </p>
           </div>
           <div className="flex gap-2 shrink-0">
-            {canEditKonten(status, latestSosmedUpload?.created_at) && (
+            {canEditKonten(status) && (
               <button
                 onClick={() => router.push(`/konten/${id}/edit`)}
                 className="px-4 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
@@ -304,16 +297,18 @@ export default function KontenDetailPage() {
                 Edit
               </button>
             )}
-            <button
-              onClick={async () => {
-                if (!window.confirm('Hapus konten ini? Tindakan tidak bisa dibatalkan.')) return;
-                await fetch(`/api/konten/${id}`, { method: 'DELETE' });
-                router.push('/konten');
-              }}
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer"
-            >
-              Hapus
-            </button>
+            {canDeleteKonten(status) && (
+              <button
+                onClick={async () => {
+                  if (!window.confirm('Hapus konten ini? Tindakan tidak bisa dibatalkan.')) return;
+                  await fetch(`/api/konten/${id}`, { method: 'DELETE' });
+                  router.push('/konten');
+                }}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer"
+              >
+                Hapus
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -449,9 +444,9 @@ export default function KontenDetailPage() {
                 <p className="text-sm text-slate-700 whitespace-pre-wrap">{konten.materi || '-'}</p>
               </div>
 
-              {showFirstLink && firstLinkSubmission && (
+              {firstLinkSubmission && (
                 <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
-                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Awal</p>
+                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Pengerjaan Awal</p>
                   <a
                     href={firstLinkSubmission.link.startsWith('http') ? firstLinkSubmission.link : `https://${firstLinkSubmission.link}`}
                     target="_blank" rel="noopener noreferrer"
@@ -463,29 +458,23 @@ export default function KontenDetailPage() {
                 </div>
               )}
 
-              {finalApprovedSubmission ? (
+              {latestLinkSubmission && (
                 <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
-                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Final (Disetujui Manager SMBD)</p>
-                  <a
-                    href={finalApprovedSubmission.link.startsWith('http') ? finalApprovedSubmission.link : `https://${finalApprovedSubmission.link}`}
-                    target="_blank" rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline text-sm flex items-center gap-1 break-all"
-                  >
-                    🔗 {finalApprovedSubmission.link}
-                  </a>
-                  <p className="text-slate-400 text-xs mt-1">oleh {formatUserLabel(finalApprovedSubmission.submitted_by_name)}</p>
-                </div>
-              ) : latestLinkSubmission && (
-                <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
-                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Pengerjaan Konten</p>
-                  <a
-                    href={latestLinkSubmission.link.startsWith('http') ? latestLinkSubmission.link : `https://${latestLinkSubmission.link}`}
-                    target="_blank" rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline text-sm flex items-center gap-1 break-all"
-                  >
-                    🔗 {latestLinkSubmission.link}
-                  </a>
-                  <p className="text-slate-400 text-xs mt-1">Tahap {latestLinkSubmission.tahap} · {STAGE_LABELS[latestLinkSubmission.tahap]} · oleh {formatUserLabel(latestLinkSubmission.submitted_by_name)}</p>
+                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Pengerjaan Revisi</p>
+                  {isRejectedStatus(status) ? (
+                    <p className="text-sm text-slate-400 italic">Belum Mengumpulkan Revisi</p>
+                  ) : (
+                    <>
+                      <a
+                        href={latestLinkSubmission.link.startsWith('http') ? latestLinkSubmission.link : `https://${latestLinkSubmission.link}`}
+                        target="_blank" rel="noopener noreferrer"
+                        className="text-blue-600 hover:underline text-sm flex items-center gap-1 break-all"
+                      >
+                        🔗 {latestLinkSubmission.link}
+                      </a>
+                      <p className="text-slate-400 text-xs mt-1">Tahap {latestLinkSubmission.tahap} · {STAGE_LABELS[latestLinkSubmission.tahap]} · oleh {formatUserLabel(latestLinkSubmission.submitted_by_name)}</p>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -544,7 +533,12 @@ export default function KontenDetailPage() {
                   </p>
                   <p className="text-sm text-red-700">{lastRejectApproval.alasan}</p>
                   {lastRejectApproval.foto_revisi && (
-                    <p className="text-xs text-red-500 mt-1 break-all">📷 {lastRejectApproval.foto_revisi}</p>
+                    lastRejectApproval.foto_revisi.startsWith('data:') ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={lastRejectApproval.foto_revisi} alt="Foto revisi" className="mt-2 max-h-40 rounded-lg border border-red-200" />
+                    ) : (
+                      <p className="text-xs text-red-500 mt-1 break-all">📷 {lastRejectApproval.foto_revisi}</p>
+                    )
                   )}
                 </div>
               )}
@@ -577,7 +571,7 @@ export default function KontenDetailPage() {
                           <td className="px-3 py-2.5 text-slate-500 align-top">{s.tahap}</td>
                           <td className="px-3 py-2.5 text-slate-700 font-medium align-top whitespace-nowrap">{s.approverLabel}</td>
                           <td className="px-3 py-2.5 align-top whitespace-nowrap">
-                            {s.rejectCount > 0 ? <span className="text-red-600 font-semibold">{s.rejectCount}</span> : <span className="text-slate-400">-</span>}
+                            {s.revisiCount > 0 ? <span className="text-red-600 font-semibold">{s.revisiCount}</span> : <span className="text-slate-400">-</span>}
                           </td>
                           <td className="px-3 py-2.5 align-top whitespace-nowrap">
                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${s.color}`}>{s.label}</span>
@@ -628,9 +622,14 @@ export default function KontenDetailPage() {
                                       <div className="mt-1.5 pt-1.5 border-t border-slate-100">
                                         <p className="text-sm text-red-600">{a.decision.alasan}</p>
                                         {a.decision.foto_revisi && (
-                                          <a href={a.decision.foto_revisi.startsWith('http') ? a.decision.foto_revisi : `https://${a.decision.foto_revisi}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">
-                                            📷 Lihat Foto
-                                          </a>
+                                          a.decision.foto_revisi.startsWith('data:') ? (
+                                            // eslint-disable-next-line @next/next/no-img-element
+                                            <img src={a.decision.foto_revisi} alt="Foto revisi" className="mt-1.5 max-h-32 rounded-lg border border-slate-200" />
+                                          ) : (
+                                            <a href={a.decision.foto_revisi.startsWith('http') ? a.decision.foto_revisi : `https://${a.decision.foto_revisi}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">
+                                              📷 Lihat Foto
+                                            </a>
+                                          )
                                         )}
                                       </div>
                                     )}
@@ -788,12 +787,21 @@ export default function KontenDetailPage() {
                 Foto Revisi <span className="text-slate-400 font-normal text-xs">(opsional)</span>
               </label>
               <input
-                type="url"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-shadow"
-                value={rejectFoto}
-                onChange={e => setRejectFoto(e.target.value)}
-                placeholder="Link/URL foto anotasi revisi (opsional)"
+                type="file"
+                accept="image/*"
+                className="w-full text-sm text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer"
+                onChange={e => {
+                  const file = e.target.files?.[0];
+                  if (!file) { setRejectFoto(''); return; }
+                  const reader = new FileReader();
+                  reader.onload = () => setRejectFoto(typeof reader.result === 'string' ? reader.result : '');
+                  reader.readAsDataURL(file);
+                }}
               />
+              {rejectFoto && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={rejectFoto} alt="Preview foto revisi" className="mt-2 max-h-32 rounded-lg border border-slate-200" />
+              )}
             </div>
             <div className="flex gap-2 justify-end">
               <button

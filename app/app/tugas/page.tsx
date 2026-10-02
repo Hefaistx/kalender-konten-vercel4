@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
-import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, STAGE_BY_ROLE } from '@/lib/pic-utils';
+import { formatPicLabel, formatKontenKode, APPROVAL_ROLES, STAGE_BY_ROLE } from '@/lib/pic-utils';
 
-const PIC_FILTER_OPTIONS = Object.keys(PIC_JABATAN);
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500';
 
@@ -19,24 +18,33 @@ type KontenItem = {
   akun_nama: string | null;
   pic_name: string | null;
   jenis_konten_nama: string | null;
+  tipe_konten_nama: string | null;
   tipe_lokasi: string | null;
   lokasi_kota: string | null;
   properti_nama: string | null;
   target_insight_nama: string | null;
 };
 
-type Platform = { id: number; nama: string };
-
 type FilterState = {
-  platform: string;
   tanggalDari: string; tanggalSampai: string;
-  akun: string; jenisKonten: string; pic: string;
-  targetInsight: string; materi: string; lokasi: string;
+  akun: string; jenisKonten: string; kode: string;
 };
 const EMPTY_FILTER: FilterState = {
-  platform: '', tanggalDari: '', tanggalSampai: '',
-  akun: '', jenisKonten: '', pic: '', targetInsight: '', materi: '', lokasi: '',
+  tanggalDari: '', tanggalSampai: '',
+  akun: '', jenisKonten: '', kode: '',
 };
+
+function buildPlatformStr(platform: string | null, tipe: string | null): string {
+  if (!platform) return '-';
+  const label = !tipe ? null
+    : tipe === 'global' ? 'Global'
+    : tipe === 'kota' ? 'Kota'
+    : tipe === 'lokasi' ? 'Lokasi'
+    : tipe === 'segmented' ? 'Segmented'
+    : null;
+  if (!label) return platform;
+  return platform.split(', ').map(p => `${p} - ${label}`).join(', ');
+}
 
 const USER_MAP: Record<string, string> = {
   '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
@@ -160,8 +168,6 @@ export default function ApprovalPage() {
   const [appliedFilter, setAppliedFilter] = useState<FilterState>(EMPTY_FILTER);
   const [allJenisKonten, setAllJenisKonten] = useState<string[]>([]);
   const [allAkun, setAllAkun] = useState<string[]>([]);
-  const [allTargetInsight, setAllTargetInsight] = useState<string[]>([]);
-  const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [approvalTab, setApprovalTab] = useState<'tugas-saya' | 'semua-proses'>('tugas-saya');
 
   function loadData(uid: string) {
@@ -173,10 +179,8 @@ export default function ApprovalPage() {
   useEffect(() => {
     const uid = localStorage.getItem('active_user_id') ?? '';
     loadData(uid);
-    fetch('/api/master/platform').then(r => r.ok ? r.json() : []).then(setPlatforms).catch(console.error);
     fetch('/api/master/jenis-konten').then(r => r.ok ? r.json() : []).then((d: { nama: string }[]) => setAllJenisKonten(d.map(j => j.nama))).catch(console.error);
     fetch('/api/master/akun').then(r => r.ok ? r.json() : []).then((d: { nama: string }[]) => setAllAkun(d.map(a => a.nama))).catch(console.error);
-    fetch('/api/master/target-insight').then(r => r.ok ? r.json() : []).then((d: { nama: string }[]) => setAllTargetInsight(d.map(t => t.nama))).catch(console.error);
     function handler() {
       const uid2 = localStorage.getItem('active_user_id') ?? '';
       loadData(uid2);
@@ -190,19 +194,13 @@ export default function ApprovalPage() {
   const safeList = Array.isArray(list) ? list : [];
   const displayTasks = safeList.filter(k => validStatuses.includes(k.workflow_status));
 
-  const lokasiOptions = [...new Set(displayTasks.map(k => buildLokasiStr(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)).filter(l => l !== '-'))].sort();
-
   const filteredTasks = displayTasks.filter(k => {
     const f = appliedFilter;
-    if (f.platform && k.platform_nama !== f.platform) return false;
     if (f.tanggalDari && toLocalDateStr(k.tanggal_tayang) < f.tanggalDari) return false;
     if (f.tanggalSampai && toLocalDateStr(k.tanggal_tayang) > f.tanggalSampai) return false;
     if (f.akun && k.akun_nama !== f.akun) return false;
     if (f.jenisKonten && k.jenis_konten_nama !== f.jenisKonten) return false;
-    if (f.pic && k.pic_name !== f.pic) return false;
-    if (f.targetInsight && !k.target_insight_nama?.split(', ').includes(f.targetInsight)) return false;
-    if (f.materi && !k.materi?.toLowerCase().includes(f.materi.toLowerCase())) return false;
-    if (f.lokasi && buildLokasiStr(k.tipe_lokasi, k.lokasi_kota, k.properti_nama) !== f.lokasi) return false;
+    if (f.kode && !formatKontenKode(k).toLowerCase().includes(f.kode.toLowerCase())) return false;
     return true;
   });
 
@@ -330,24 +328,9 @@ export default function ApprovalPage() {
                 </div>
               </div>
               <div>
-                <p className="text-xs font-medium text-slate-500 mb-1.5">PIC</p>
-                <div className="relative">
-                  <select className={selCls} value={pendingFilter.pic} onChange={e => setPendingFilter(f => ({ ...f, pic: e.target.value }))}>
-                    <option value="">Semua</option>
-                    {PIC_FILTER_OPTIONS.map(name => <option key={name} value={name}>{formatPicLabel(name)}</option>)}
-                  </select>
-                  <ChevronDown />
-                </div>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-slate-500 mb-1.5">Target Insight</p>
-                <div className="relative">
-                  <select className={selCls} value={pendingFilter.targetInsight} onChange={e => setPendingFilter(f => ({ ...f, targetInsight: e.target.value }))}>
-                    <option value="">Semua</option>
-                    {allTargetInsight.map(t => <option key={t} value={t}>{t}</option>)}
-                  </select>
-                  <ChevronDown />
-                </div>
+                <p className="text-xs font-medium text-slate-500 mb-1.5">Kode</p>
+                <input type="text" className={inpCls} placeholder="Cari kode..."
+                  value={pendingFilter.kode} onChange={e => setPendingFilter(f => ({ ...f, kode: e.target.value }))} />
               </div>
               <div className="col-span-2">
                 <p className="text-xs font-medium text-slate-500 mb-1.5">Range Tanggal Tayang</p>
@@ -356,31 +339,6 @@ export default function ApprovalPage() {
                   onDariChange={v => setPendingFilter(f => ({ ...f, tanggalDari: v }))}
                   onSampaiChange={v => setPendingFilter(f => ({ ...f, tanggalSampai: v }))}
                 />
-              </div>
-              <div>
-                <p className="text-xs font-medium text-slate-500 mb-1.5">Lokasi</p>
-                <div className="relative">
-                  <select className={selCls} value={pendingFilter.lokasi} onChange={e => setPendingFilter(f => ({ ...f, lokasi: e.target.value }))}>
-                    <option value="">Semua</option>
-                    {lokasiOptions.map(l => <option key={l} value={l}>{l}</option>)}
-                  </select>
-                  <ChevronDown />
-                </div>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-slate-500 mb-1.5">Platform</p>
-                <div className="relative">
-                  <select className={selCls} value={pendingFilter.platform} onChange={e => setPendingFilter(f => ({ ...f, platform: e.target.value }))}>
-                    <option value="">Semua Platform</option>
-                    {platforms.map(p => <option key={p.id} value={p.nama}>{p.nama}</option>)}
-                  </select>
-                  <ChevronDown />
-                </div>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-slate-500 mb-1.5">Materi</p>
-                <input type="text" className={inpCls} placeholder="Cari materi..."
-                  value={pendingFilter.materi} onChange={e => setPendingFilter(f => ({ ...f, materi: e.target.value }))} />
               </div>
             </div>
             <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
@@ -440,11 +398,18 @@ export default function ApprovalPage() {
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-left">
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider w-10">No.</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Materi</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Tgl Tayang</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Kode</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Tanggal Tayang</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Akun</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Platform</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Konten</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Jenis Konten</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">PIC</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Lokasi</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Target Insight</th>
+                {approvalTab === 'semua-proses' && (
+                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
+                )}
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right">Aksi</th>
               </tr>
             </thead>
@@ -452,13 +417,18 @@ export default function ApprovalPage() {
               {pagedTasks.map((k, idx) => (
                 <tr key={k.id} className="hover:bg-slate-50 transition-colors">
                   <td className="px-4 py-3.5 text-slate-400 text-xs">{(safePage - 1) * pageSize + idx + 1}</td>
-                  <td className="px-4 py-3.5 max-w-[200px]">
-                    <span className="font-medium text-slate-800 block truncate">{k.materi ?? '-'}</span>
-                  </td>
+                  <td className="px-4 py-3.5 text-slate-400 text-xs font-mono whitespace-nowrap">{formatKontenKode(k)}</td>
                   <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatDateDMY(k.tanggal_tayang)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{k.akun_nama ?? '-'}</td>
-                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{k.platform_nama ?? '-'}</td>
-                  <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
+                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{buildPlatformStr(k.platform_nama, k.tipe_lokasi)}</td>
+                  <td className="px-4 py-3.5 text-slate-600 max-w-[110px] truncate">{k.tipe_konten_nama ?? '-'}</td>
+                  <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{k.jenis_konten_nama ?? '-'}</td>
+                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatPicLabel(k.pic_name)}</td>
+                  <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasiStr(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
+                  <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
+                  {approvalTab === 'semua-proses' && (
+                    <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
+                  )}
                   <td className="px-4 py-3.5 text-right">
                     <Link
                       href={`/konten/${k.id}`}

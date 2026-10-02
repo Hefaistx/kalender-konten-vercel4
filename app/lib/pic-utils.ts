@@ -6,16 +6,13 @@ export const PIC_JABATAN: Record<string, string> = {
 
 const USER_JABATAN: Record<string, string> = {
   ...PIC_JABATAN,
-  Eka: 'Head Multimedia',
-  'Eka Saputra': 'Head Multimedia',
-  Rian: 'Head Digital Marketing',
-  'Rian Pratama': 'Head Digital Marketing',
-  Dede: 'Manager SMBD',
-  'Dede Kurniawan': 'Manager SMBD',
+  'Ridlo S. Nugroho': 'Head Multimedia',
+  'Saskia Ekky': 'Head Digital Marketing',
+  'Fadli Hartanto': 'Manager SMBD',
 };
 
 export const USER_NAMES: Record<string, string> = {
-  '1': 'Anggri', '2': 'Putri', '3': 'Sikin', '4': 'Dede', '5': 'Eka', '6': 'Rian',
+  '1': 'Anggri', '2': 'Putri', '3': 'Sikin', '4': 'Fadli Hartanto', '5': 'Ridlo S. Nugroho', '6': 'Saskia Ekky',
 };
 
 export const APPROVAL_ROLES = ['head_multimedia', 'head_dm', 'manager_smbd'];
@@ -34,14 +31,12 @@ export function canSubmitLink(status: string): boolean {
   return status === 'on_progress' || isRejectedStatus(status);
 }
 
-const EDIT_LOCK_DAYS = 30;
+export function canEditKonten(status: string): boolean {
+  return status === 'to_do' || status === 'on_progress';
+}
 
-export function canEditKonten(status: string, doneAt: string | null | undefined): boolean {
-  if (status === 'to_do' || status === 'on_progress') return true;
-  if (status !== 'done') return false;
-  if (!doneAt) return true;
-  const elapsedDays = (Date.now() - new Date(doneAt).getTime()) / (1000 * 60 * 60 * 24);
-  return elapsedDays >= EDIT_LOCK_DAYS;
+export function canDeleteKonten(status: string): boolean {
+  return status !== 'done';
 }
 
 export function formatPicLabel(nama: string | null | undefined): string {

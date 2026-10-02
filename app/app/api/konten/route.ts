@@ -20,8 +20,7 @@ export async function GET() {
          WHERE kp2.konten_id = k.id) AS properti_nama,
         (SELECT ARRAY_AGG(kp3.properti_id ORDER BY kp3.properti_id)
          FROM konten_properti kp3
-         WHERE kp3.konten_id = k.id) AS properti_ids,
-        (SELECT MAX(ku.created_at) FROM konten_uploads ku WHERE ku.konten_id = k.id AND ku.tipe = 'sosmed') AS done_at
+         WHERE kp3.konten_id = k.id) AS properti_ids
       FROM konten k
       LEFT JOIN master_pic mp ON mp.id = k.pic_id
       LEFT JOIN master_akun a ON a.id = k.akun_id
