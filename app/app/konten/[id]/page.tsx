@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
-import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus } from '@/lib/pic-utils';
+import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 
 const USER_ROLES: Record<string, string> = {
   '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
@@ -21,6 +21,7 @@ type Upload = { id: number; tipe: string; bukti: string; uploader_name: string; 
 type Approval = { id: number; tipe: string; tahap: number | null; submission_id: number | null; action: string; alasan: string; foto_revisi: string | null; approver_name: string; created_at: string };
 type LinkSubmission = { id: number; tahap: number; link: string; submitted_by_name: string; created_at: string };
 type TargetInsight = { id: number; nama: string };
+type KontenPlatform = { id: number; nama: string; link_upload: string | null };
 type Konten = {
   id: number; judul: string; tanggal_tayang: string; tanggal_produksi: string;
   workflow_status: string; created_at: string;
@@ -30,6 +31,7 @@ type Konten = {
   tipe_lokasi: string; lokasi_kota: string;
   catatan: string; referensi_konten: string; materi: string; link_konten: string | null;
   properti: Properti[]; uploads: Upload[]; approvals: Approval[]; link_submissions: LinkSubmission[];
+  platforms: KontenPlatform[];
 };
 
 const STAGE_LABELS: Record<number, string> = { 1: 'Head Multimedia', 2: 'Head Digital Marketing', 3: 'Manager SMBD' };
@@ -101,6 +103,7 @@ type TimelineEvent = {
   title: string;
   subtitle: string;
   note?: string | null;
+  foto?: string | null;
 };
 
 export default function KontenDetailPage() {
@@ -123,6 +126,20 @@ export default function KontenDetailPage() {
   const [submitLoading, setSubmitLoading] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [expandedStage, setExpandedStage] = useState<number | null>(null);
+  const [openFotoKeys, setOpenFotoKeys] = useState<Set<string>>(new Set());
+
+  function toggleFoto(key: string) {
+    setOpenFotoKeys(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }
+
+  const [publikasiLinks, setPublikasiLinks] = useState<Record<number, string>>({});
+  const [publikasiLoading, setPublikasiLoading] = useState(false);
+  const [publikasiError, setPublikasiError] = useState('');
+  const [editPublikasiOpen, setEditPublikasiOpen] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/konten/${id}`);
@@ -187,6 +204,39 @@ export default function KontenDetailPage() {
     if (!res.ok) { setSubmitError((await res.json()).error ?? 'Gagal submit link'); return; }
     setSubmitLink('');
     setSubmitError('');
+    load();
+  }
+
+  function buildLinksPayload() {
+    return (konten?.platforms ?? []).map(p => ({ platform_id: p.id, link: (publikasiLinks[p.id] ?? '').trim() }));
+  }
+
+  async function doUploadPublikasi() {
+    setPublikasiLoading(true);
+    const res = await fetch(`/api/konten/${id}/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ links: buildLinksPayload(), uploader_user_id: userId }),
+    });
+    setPublikasiLoading(false);
+    if (!res.ok) { setPublikasiError((await res.json()).error ?? 'Gagal upload link'); return; }
+    setPublikasiLinks({});
+    setPublikasiError('');
+    load();
+  }
+
+  async function doEditPublikasi() {
+    setPublikasiLoading(true);
+    const res = await fetch(`/api/konten/${id}/upload`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ links: buildLinksPayload(), uploader_user_id: userId }),
+    });
+    setPublikasiLoading(false);
+    if (!res.ok) { setPublikasiError((await res.json()).error ?? 'Gagal mengedit link'); return; }
+    setPublikasiLinks({});
+    setPublikasiError('');
+    setEditPublikasiOpen(false);
     load();
   }
 
@@ -265,11 +315,11 @@ export default function KontenDetailPage() {
       badgeClass: a.action === 'approve' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700',
       title: a.action === 'approve' ? 'Approval disetujui' : 'Approval ditolak, perlu revisi',
       subtitle: `Oleh ${formatUserLabel(a.approver_name)}`,
-      note: [a.alasan, a.foto_revisi ? '📷 Ada foto revisi (lihat di Ringkasan Approval per Tahap)' : null].filter(Boolean).join(' — ') || undefined,
+      note: a.alasan || undefined,
+      foto: a.foto_revisi,
     })),
   ].sort((x, y) => new Date(x.created_at).getTime() - new Date(y.created_at).getTime());
 
-  const latestSosmedUpload = [...konten.uploads].reverse().find(u => u.tipe === 'sosmed');
   const latestLinkSubmission = [...konten.link_submissions].reverse()[0];
   const firstLinkSubmission = [...konten.link_submissions].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())[0];
 
@@ -458,12 +508,32 @@ export default function KontenDetailPage() {
                 </div>
               )}
 
-              {latestLinkSubmission && (
+              {(() => {
+                const platformsWithLink = konten.platforms.filter(p => p.link_upload);
+                const hasPublikasi = platformsWithLink.length > 0;
+                return (hasPublikasi || latestLinkSubmission || canSubmit) && (
                 <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
-                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Pengerjaan Revisi</p>
-                  {isRejectedStatus(status) ? (
+                  <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">
+                    {hasPublikasi ? 'Link Publikasi' : isRejectedStatus(status) ? 'Link Pengerjaan Revisi' : 'Link Pengerjaan'}
+                  </p>
+                  {hasPublikasi ? (
+                    <div className="space-y-1">
+                      {platformsWithLink.map(p => (
+                        <div key={p.id} className="text-sm flex items-start gap-1.5">
+                          <strong className="text-slate-700 shrink-0">{p.nama}:</strong>
+                          <a
+                            href={p.link_upload!.startsWith('http') ? p.link_upload! : `https://${p.link_upload}`}
+                            target="_blank" rel="noopener noreferrer"
+                            className="text-blue-600 hover:underline break-all"
+                          >
+                            🔗 {p.link_upload}
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  ) : isRejectedStatus(status) ? (
                     <p className="text-sm text-slate-400 italic">Belum Mengumpulkan Revisi</p>
-                  ) : (
+                  ) : latestLinkSubmission ? (
                     <>
                       <a
                         href={latestLinkSubmission.link.startsWith('http') ? latestLinkSubmission.link : `https://${latestLinkSubmission.link}`}
@@ -474,56 +544,135 @@ export default function KontenDetailPage() {
                       </a>
                       <p className="text-slate-400 text-xs mt-1">Tahap {latestLinkSubmission.tahap} · {STAGE_LABELS[latestLinkSubmission.tahap]} · oleh {formatUserLabel(latestLinkSubmission.submitted_by_name)}</p>
                     </>
+                  ) : (
+                    <p className="text-sm text-slate-400">Belum ada link yang diajukan.</p>
                   )}
-                </div>
-              )}
 
-              {canSubmit && (
-                <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
-                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
-                    {isRejectedStatus(status) ? 'Submit Ulang Link Hasil Revisi' : 'Submit Link untuk Approval'}
-                  </label>
-                  <p className="text-xs text-slate-400 mb-2">Link akan tercatat di tabel &quot;Ringkasan Approval per Tahap&quot; di bawah.</p>
-                  {submitError && (
-                    <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-2">{submitError}</p>
+                  {canSubmit && (
+                    <div className="mt-3 pt-3 border-t border-slate-200">
+                      <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
+                        {isRejectedStatus(status) ? 'Submit Ulang Link Hasil Revisi' : isPendingApprovalStatus(status) ? 'Edit Link yang Diajukan' : 'Submit Link untuk Approval'}
+                      </label>
+                      <p className="text-xs text-slate-400 mb-2">
+                        {isPendingApprovalStatus(status)
+                          ? 'Mengganti link ini tidak dihitung sebagai percobaan/revisi baru, selama belum ada keputusan approval.'
+                          : <>Link akan tercatat di tabel &quot;Ringkasan Approval per Tahap&quot; di bawah.</>}
+                      </p>
+                      {submitError && (
+                        <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-2">{submitError}</p>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          type="url"
+                          className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          value={submitLink}
+                          onChange={e => setSubmitLink(e.target.value)}
+                          placeholder="https://..."
+                        />
+                        <button
+                          onClick={doSubmitLink}
+                          disabled={submitLoading}
+                          className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          {submitLoading ? 'Mengirim...' : 'Submit'}
+                        </button>
+                      </div>
+                    </div>
                   )}
-                  <div className="flex gap-2">
-                    <input
-                      type="url"
-                      className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      value={submitLink}
-                      onChange={e => setSubmitLink(e.target.value)}
-                      placeholder="https://..."
-                    />
-                    <button
-                      onClick={doSubmitLink}
-                      disabled={submitLoading}
-                      className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
-                    >
-                      {submitLoading ? 'Mengirim...' : 'Submit'}
-                    </button>
-                  </div>
+
+                  {status === 'waiting_publish' && role === 'tim_sosmed' && (
+                    <div className="mt-3 pt-3 border-t border-slate-200">
+                      <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
+                        Upload Link Publikasi
+                      </label>
+                      {publikasiError && (
+                        <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-2">{publikasiError}</p>
+                      )}
+                      <div className="space-y-2">
+                        {konten.platforms.map(p => (
+                          <div key={p.id}>
+                            <label className="block text-xs text-slate-500 mb-1">Link Publikasi - {p.nama}</label>
+                            <input
+                              type="url"
+                              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              value={publikasiLinks[p.id] ?? ''}
+                              onChange={e => setPublikasiLinks(prev => ({ ...prev, [p.id]: e.target.value }))}
+                              placeholder="https://..."
+                            />
+                          </div>
+                        ))}
+                        <button
+                          onClick={doUploadPublikasi}
+                          disabled={publikasiLoading}
+                          className="px-4 py-2 text-sm font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          {publikasiLoading ? 'Mengirim...' : 'Submit'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {status === 'done' && role === 'tim_sosmed' && hasPublikasi && (
+                    <div className="mt-3 pt-3 border-t border-slate-200">
+                      {editPublikasiOpen ? (
+                        <>
+                          <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
+                            Edit Link Publikasi
+                          </label>
+                          {publikasiError && (
+                            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-2">{publikasiError}</p>
+                          )}
+                          <div className="space-y-2">
+                            {konten.platforms.map(p => (
+                              <div key={p.id}>
+                                <label className="block text-xs text-slate-500 mb-1">Link Publikasi - {p.nama}</label>
+                                <input
+                                  type="url"
+                                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                  value={publikasiLinks[p.id] ?? ''}
+                                  onChange={e => setPublikasiLinks(prev => ({ ...prev, [p.id]: e.target.value }))}
+                                  placeholder="https://..."
+                                />
+                              </div>
+                            ))}
+                            <div className="flex gap-2">
+                              <button
+                                onClick={doEditPublikasi}
+                                disabled={publikasiLoading}
+                                className="px-4 py-2 text-sm font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+                              >
+                                {publikasiLoading ? 'Menyimpan...' : 'Simpan'}
+                              </button>
+                              <button
+                                onClick={() => { setEditPublikasiOpen(false); setPublikasiLinks({}); setPublikasiError(''); }}
+                                className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-600 hover:bg-slate-50 cursor-pointer transition-colors"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setEditPublikasiOpen(true);
+                            setPublikasiLinks(Object.fromEntries(konten.platforms.map(p => [p.id, p.link_upload ?? ''])));
+                            setPublikasiError('');
+                          }}
+                          className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                        >
+                          Edit Link Publikasi
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              )}
+                );
+              })()}
 
               <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
                 <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Catatan</p>
                 <p className="text-sm text-slate-700 whitespace-pre-wrap">{konten.catatan || '-'}</p>
-              </div>
-
-              <div className="bg-slate-50 border border-slate-100 rounded-lg p-3.5">
-                <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-1.5">Link Publikasi</p>
-                {konten.link_konten || latestSosmedUpload ? (
-                  <a
-                    href={(konten.link_konten ?? latestSosmedUpload!.bukti).startsWith('http') ? (konten.link_konten ?? latestSosmedUpload!.bukti) : `https://${konten.link_konten ?? latestSosmedUpload!.bukti}`}
-                    target="_blank" rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline text-sm flex items-center gap-1 break-all"
-                  >
-                    🔗 {konten.link_konten ?? latestSosmedUpload!.bukti}
-                  </a>
-                ) : (
-                  <p className="text-sm text-slate-400">Belum ada link publikasi.</p>
-                )}
               </div>
 
               {lastRejectApproval && isRejectedStatus(status) && (
@@ -711,19 +860,23 @@ export default function KontenDetailPage() {
                 <span className="text-slate-400">Total Platform</span>
                 <span className="font-medium text-slate-700">{konten.platform_nama ? konten.platform_nama.split(', ').length : 0}</span>
               </div>
+              <div className="flex justify-between gap-3 pb-2.5 border-b border-slate-50">
+                <span className="text-slate-400">Total Aksi</span>
+                <span className="font-medium text-slate-700">{timeline.length}</span>
+              </div>
               <div className="flex justify-between gap-3">
-                <span className="text-slate-400">Total Riwayat Approval</span>
-                <span className="font-medium text-slate-700">{konten.approvals.length}</span>
+                <span className="text-slate-400">Total Revisi</span>
+                <span className="font-medium text-slate-700">{stageSummaries.reduce((sum, s) => sum + s.revisiCount, 0)}</span>
               </div>
             </div>
           </div>
 
-          {/* Riwayat Approval timeline */}
+          {/* Riwayat Aksi timeline */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
                 <svg className="w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                Riwayat Approval
+                Riwayat Aksi
               </h2>
               <span className="text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5">{timeline.length}</span>
             </div>
@@ -743,6 +896,20 @@ export default function KontenDetailPage() {
                         {ev.note && (
                           <div className="mt-2 bg-amber-50 border-l-2 border-amber-400 rounded px-2.5 py-1.5">
                             <p className="text-xs text-amber-700 italic">&quot;{ev.note}&quot;</p>
+                          </div>
+                        )}
+                        {ev.foto && (
+                          <div className="mt-1.5">
+                            <button
+                              onClick={() => toggleFoto(ev.key)}
+                              className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                            >
+                              📷 {openFotoKeys.has(ev.key) ? 'Sembunyikan Gambar' : 'Lihat Gambar'}
+                            </button>
+                            {openFotoKeys.has(ev.key) && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={ev.foto} alt="Foto revisi" className="mt-1.5 max-h-40 rounded-lg border border-slate-200" />
+                            )}
                           </div>
                         )}
                       </div>

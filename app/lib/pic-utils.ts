@@ -27,8 +27,12 @@ export function isRejectedStatus(status: string): boolean {
   return status.startsWith('rejected_');
 }
 
+export function isPendingApprovalStatus(status: string): boolean {
+  return status === 'pending_head_multimedia' || status === 'pending_head_dm' || status === 'pending_manager_smbd';
+}
+
 export function canSubmitLink(status: string): boolean {
-  return status === 'on_progress' || isRejectedStatus(status);
+  return status === 'on_progress' || isRejectedStatus(status) || isPendingApprovalStatus(status);
 }
 
 export function canEditKonten(status: string): boolean {

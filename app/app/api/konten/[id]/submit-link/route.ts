@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 
-const TAHAP_BY_STATUS: Record<string, number> = {
-  on_progress: 1,
-  rejected_head_multimedia: 1,
-  rejected_head_dm: 2,
-  rejected_manager_smbd: 3,
-};
+const SUBMITTABLE_STATUSES = new Set([
+  'on_progress', 'rejected_head_multimedia', 'rejected_head_dm', 'rejected_manager_smbd',
+]);
 
-const PENDING_STATUS_BY_TAHAP: Record<number, string> = {
-  1: 'pending_head_multimedia',
-  2: 'pending_head_dm',
-  3: 'pending_manager_smbd',
-};
+const PENDING_STATUSES = new Set([
+  'pending_head_multimedia', 'pending_head_dm', 'pending_manager_smbd',
+]);
+
+// Reject di tahap manapun mengembalikan proses ke tahap 1 (Head Multimedia) saat submit ulang.
+const SUBMIT_TAHAP = 1;
+const SUBMIT_STATUS = 'pending_head_multimedia';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -28,8 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!kontenRows.length) return NextResponse.json({ error: 'Konten tidak ditemukan' }, { status: 404 });
 
     const status = kontenRows[0].workflow_status;
-    const tahap = TAHAP_BY_STATUS[status];
-    if (!tahap) {
+    if (!SUBMITTABLE_STATUSES.has(status) && !PENDING_STATUSES.has(status)) {
       return NextResponse.json({ error: 'Status tidak valid untuk submit link' }, { status: 400 });
     }
 
@@ -43,15 +41,29 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: 'Hanya PIC pemilik konten ini yang bisa submit link' }, { status: 403 });
     }
 
+    if (PENDING_STATUSES.has(status)) {
+      // Masih menunggu review (belum ada keputusan) → edit link di tempat, tidak menambah percobaan baru.
+      const lastSubmission = await query<{ id: number }>(
+        `SELECT id FROM konten_link_submissions WHERE konten_id=$1 ORDER BY created_at DESC LIMIT 1`, [id]
+      );
+      if (!lastSubmission.length) {
+        return NextResponse.json({ error: 'Belum ada link yang bisa diedit' }, { status: 400 });
+      }
+      await query(
+        `UPDATE konten_link_submissions SET link=$1, submitted_by_user_id=$2, created_at=NOW() WHERE id=$3`,
+        [link.trim(), submitted_by_user_id, lastSubmission[0].id]
+      );
+      return NextResponse.json({ ok: true, new_status: status });
+    }
+
     await query(
       `INSERT INTO konten_link_submissions (konten_id, tahap, link, submitted_by_user_id) VALUES ($1,$2,$3,$4)`,
-      [id, tahap, link.trim(), submitted_by_user_id]
+      [id, SUBMIT_TAHAP, link.trim(), submitted_by_user_id]
     );
 
-    const newStatus = PENDING_STATUS_BY_TAHAP[tahap];
-    await query(`UPDATE konten SET workflow_status=$1 WHERE id=$2`, [newStatus, id]);
+    await query(`UPDATE konten SET workflow_status=$1 WHERE id=$2`, [SUBMIT_STATUS, id]);
 
-    return NextResponse.json({ ok: true, new_status: newStatus });
+    return NextResponse.json({ ok: true, new_status: SUBMIT_STATUS });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });

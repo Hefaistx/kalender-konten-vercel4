@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
-import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus } from '@/lib/pic-utils';
+import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
 type Konten = {
@@ -26,6 +26,7 @@ type Konten = {
   materi: string | null;
   target_insight_nama: string | null;
   link_konten: string | null;
+  platforms: { id: number; nama: string; link_upload: string | null }[] | null;
 };
 
 type Platform = { id: number; nama: string };
@@ -569,11 +570,11 @@ export default function KontenPage() {
   const [cancelLoading, setCancelLoading] = useState<Set<number>>(new Set());
   const [takedownLoading, setTakedownLoading] = useState<Set<number>>(new Set());
   const [uploadModal, setUploadModal] = useState<{ id: number; tipe: 'sosmed' } | null>(null);
-  const [uploadBukti, setUploadBukti] = useState('');
+  const [uploadLinks, setUploadLinks] = useState<Record<number, string>>({});
   const [uploadLoading, setUploadLoading] = useState(false);
   const [uploadError, setUploadError] = useState('');
 
-  const [linkModal, setLinkModal] = useState<{ id: number; isRevisi: boolean } | null>(null);
+  const [linkModal, setLinkModal] = useState<{ id: number; mode: 'baru' | 'revisi' | 'edit' } | null>(null);
   const [submitLink, setSubmitLink] = useState('');
   const [submitLinkLoading, setSubmitLinkLoading] = useState(false);
   const [submitLinkError, setSubmitLinkError] = useState('');
@@ -677,30 +678,32 @@ export default function KontenPage() {
 
   function openUploadModal(id: number, tipe: 'sosmed') {
     setUploadModal({ id, tipe });
-    setUploadBukti('');
+    setUploadLinks({});
     setUploadError('');
   }
 
   async function doUpload() {
     if (!uploadModal) return;
     if (!userId) { setUploadError('Login terlebih dahulu'); return; }
-    if (!uploadBukti.trim()) { setUploadError('Link wajib diisi'); return; }
+    const kontenRow = list.find(k => k.id === uploadModal.id);
+    const links = (kontenRow?.platforms ?? []).map(p => ({ platform_id: p.id, link: (uploadLinks[p.id] ?? '').trim() }));
     setUploadLoading(true);
     const res = await fetch(`/api/konten/${uploadModal.id}/upload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipe: uploadModal.tipe, bukti: uploadBukti.trim(), uploader_user_id: userId }),
+      body: JSON.stringify({ links, uploader_user_id: userId }),
     });
     setUploadLoading(false);
     if (!res.ok) { setUploadError((await res.json()).error ?? 'Gagal upload'); return; }
     setUploadModal(null);
-    setUploadBukti('');
+    setUploadLinks({});
     setUploadError('');
     loadList();
   }
 
   function openLinkModal(id: number, status: string) {
-    setLinkModal({ id, isRevisi: isRejectedStatus(status) });
+    const mode = isRejectedStatus(status) ? 'revisi' : isPendingApprovalStatus(status) ? 'edit' : 'baru';
+    setLinkModal({ id, mode });
     setSubmitLink('');
     setSubmitLinkError('');
   }
@@ -1104,7 +1107,7 @@ export default function KontenPage() {
                       <button
                         onClick={() => openLinkModal(k.id, k.workflow_status)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
-                        title={isRejectedStatus(k.workflow_status) ? 'Submit Ulang Link Revisi' : 'Submit Link untuk Approval'}
+                        title={isRejectedStatus(k.workflow_status) ? 'Submit Ulang Link Revisi' : isPendingApprovalStatus(k.workflow_status) ? 'Edit Link yang Diajukan' : 'Submit Link untuk Approval'}
                         aria-label={`Submit link: ${k.materi ?? k.id}`}
                       >
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1229,17 +1232,21 @@ export default function KontenPage() {
             {uploadError && (
               <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{uploadError}</p>
             )}
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Link Konten <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="url"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-shadow"
-                value={uploadBukti}
-                onChange={e => setUploadBukti(e.target.value)}
-                placeholder="https://..."
-              />
+            <div className="mb-4 space-y-3">
+              {(list.find(k => k.id === uploadModal.id)?.platforms ?? []).map(p => (
+                <div key={p.id}>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Link Publikasi - {p.nama} <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="url"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-shadow"
+                    value={uploadLinks[p.id] ?? ''}
+                    onChange={e => setUploadLinks(prev => ({ ...prev, [p.id]: e.target.value }))}
+                    placeholder="https://..."
+                  />
+                </div>
+              ))}
             </div>
             <div className="flex gap-2 justify-end">
               <button onClick={() => setUploadModal(null)} className="px-4 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-600 hover:bg-slate-50 cursor-pointer transition-colors">
@@ -1264,7 +1271,7 @@ export default function KontenPage() {
           <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base font-bold text-slate-900">
-                {linkModal.isRevisi ? 'Submit Ulang Link Hasil Revisi' : 'Submit Link untuk Approval'}
+                {linkModal.mode === 'revisi' ? 'Submit Ulang Link Hasil Revisi' : linkModal.mode === 'edit' ? 'Edit Link yang Diajukan' : 'Submit Link untuk Approval'}
               </h2>
               <button onClick={() => setLinkModal(null)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer transition-colors">
                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

@@ -87,6 +87,7 @@ CREATE TABLE konten (
 CREATE TABLE konten_platform (
   konten_id   INT REFERENCES konten(id) ON DELETE CASCADE,
   platform_id INT REFERENCES master_platform(id),
+  link_upload TEXT,
   PRIMARY KEY (konten_id, platform_id)
 );
 

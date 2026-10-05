@@ -25,8 +25,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
     if (!rows.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-    const platforms = await query<{ id: number }>(`
-      SELECT platform_id AS id FROM konten_platform WHERE konten_id = $1
+    const platforms = await query<{ id: number; nama: string; link_upload: string | null }>(`
+      SELECT plat.id, plat.nama, kplat.link_upload
+      FROM konten_platform kplat
+      JOIN master_platform plat ON plat.id = kplat.platform_id
+      WHERE kplat.konten_id = $1
+      ORDER BY plat.nama
     `, [id]);
     const platform_ids = platforms.map(p => p.id);
 
@@ -67,7 +71,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       WHERE kls.konten_id = $1 ORDER BY kls.created_at
     `, [id]);
 
-    return NextResponse.json({ ...rows[0], platform_ids, target_insights: targetInsights, properti, uploads, approvals, link_submissions: linkSubmissions });
+    return NextResponse.json({ ...rows[0], platform_ids, platforms, target_insights: targetInsights, properti, uploads, approvals, link_submissions: linkSubmissions });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });
@@ -119,9 +123,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       lokasi_kota || null, referensi_konten || null, materi || null, id,
     ]);
 
-    await query(`DELETE FROM konten_platform WHERE konten_id = $1`, [id]);
+    await query(`DELETE FROM konten_platform WHERE konten_id = $1 AND platform_id <> ALL($2::int[])`, [id, platform_ids]);
     for (const pid of platform_ids) {
-      await query(`INSERT INTO konten_platform (konten_id, platform_id) VALUES ($1,$2)`, [id, pid]);
+      await query(`INSERT INTO konten_platform (konten_id, platform_id) VALUES ($1,$2) ON CONFLICT (konten_id, platform_id) DO NOTHING`, [id, pid]);
     }
 
     await query(`DELETE FROM konten_target_insights WHERE konten_id = $1`, [id]);

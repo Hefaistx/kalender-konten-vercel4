@@ -20,7 +20,11 @@ export async function GET() {
          WHERE kp2.konten_id = k.id) AS properti_nama,
         (SELECT ARRAY_AGG(kp3.properti_id ORDER BY kp3.properti_id)
          FROM konten_properti kp3
-         WHERE kp3.konten_id = k.id) AS properti_ids
+         WHERE kp3.konten_id = k.id) AS properti_ids,
+        (SELECT json_agg(json_build_object('id', plat.id, 'nama', plat.nama, 'link_upload', kplat.link_upload) ORDER BY plat.nama)
+         FROM konten_platform kplat
+         JOIN master_platform plat ON plat.id = kplat.platform_id
+         WHERE kplat.konten_id = k.id) AS platforms
       FROM konten k
       LEFT JOIN master_pic mp ON mp.id = k.pic_id
       LEFT JOIN master_akun a ON a.id = k.akun_id
