@@ -7,6 +7,8 @@ import { formatPicLabel, formatKontenKode, APPROVAL_ROLES, STAGE_BY_ROLE, USER_R
 import { fmtJam, fmtDurasi, diffMinutes, wibDateStr } from '@/lib/sla';
 import { StatusTayangChip, type Tayang, type TahapTerlambat } from '../components/StatusTayang';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
+import { wibDayAsLocal } from '@/lib/sim-now';
 import { RequestTypeBadge, RequestDetails } from './request-types';
 
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
@@ -95,7 +97,7 @@ function DateRangePicker({ dari, sampai, onDariChange, onSampaiChange }: {
   onDariChange: (v: string) => void; onSampaiChange: (v: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const now = new Date();
+  const now = wibDayAsLocal(useSimNowOr());
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
   const [hovered, setHovered] = useState<string | null>(null);
@@ -117,11 +119,15 @@ function DateRangePicker({ dari, sampai, onDariChange, onSampaiChange }: {
     else if (ds < dari) { onDariChange(ds); onSampaiChange(''); }
     else { onSampaiChange(ds); setOpen(false); }
   }
+  function toggleOpen() {
+    if (!open) { setViewYear(now.getFullYear()); setViewMonth(now.getMonth()); }
+    setOpen(o => !o);
+  }
   const label = dari ? (sampai ? `${dari} – ${sampai}` : `${dari} – ...`) : 'Pilih rentang tanggal';
   const MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
   return (
     <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen(o => !o)}
+      <button type="button" onClick={toggleOpen}
         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-left text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
         {label}
       </button>
@@ -174,8 +180,8 @@ export default function ApprovalPage() {
   const [allJenisKonten, setAllJenisKonten] = useState<string[]>([]);
   const [allAkun, setAllAkun] = useState<string[]>([]);
   const [approvalTab, setApprovalTab] = useState<'tugas-saya' | 'semua-proses'>('tugas-saya');
-  const [clock, setClock] = useState<{ now: string; frozen: boolean } | null>(null);
-  const nowIso = clock?.now ?? '';
+  const simMs = useSimNow();
+  const nowIso = simMs !== null ? new Date(simMs).toISOString() : '';
   const [tayangMap, setTayangMap] = useState<Record<number, { status_tayang: Tayang; tahap_over: TahapTerlambat[] }>>({});
 
   function loadData(uid: string) {
@@ -188,7 +194,6 @@ export default function ApprovalPage() {
         if (m) setTayangMap(Object.fromEntries(m.konten.map(x => [x.id, { status_tayang: x.status_tayang, tahap_over: x.tahap_over }])));
       })
       .catch(() => {});
-    fetch('/api/sim-clock', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(c => { if (c) setClock({ now: c.now, frozen: !!c.frozen }); });
   }
 
   useEffect(() => {
@@ -204,11 +209,6 @@ export default function ApprovalPage() {
     return () => window.removeEventListener('user-changed', handler);
   }, []);
 
-
-  useEffect(() => {
-    const t = setInterval(() => setClock(c => (c && !c.frozen ? { ...c, now: new Date(new Date(c.now).getTime() + 30000).toISOString() } : c)), 30000);
-    return () => clearInterval(t);
-  }, []);
 
   useClockRefresh(() => loadData(localStorage.getItem('active_user_id') ?? ''));
 

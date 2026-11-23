@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
 import { formatPicLabel } from '@/lib/pic-utils';
+import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
+import { wibDayAsLocal } from '@/lib/sim-now';
+import { useClockRefresh } from '@/lib/use-clock-refresh';
 
 type KontenItem = {
   id: number;
@@ -250,21 +253,30 @@ function DayPopup({ date, items, onSelect, onClose }: {
 export default function KalenderPage() {
   const [kontenList, setKontenList] = useState<KontenItem[]>([]);
   const [viewMode, setViewMode] = useState<'weekly' | 'monthly'>('weekly');
-  const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()));
-  const [monthStart, setMonthStart] = useState<Date>(() => {
-    const n = new Date();
-    return new Date(n.getFullYear(), n.getMonth(), 1);
-  });
+  const simMs = useSimNow();
+  const today = wibDayAsLocal(useSimNowOr());
+  const [weekStart, setWeekStart] = useState<Date>(() => getMonday(today));
+  const [monthStart, setMonthStart] = useState<Date>(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selected, setSelected] = useState<KontenItem | null>(null);
   const [dayPopup, setDayPopup] = useState<{ date: string; items: KontenItem[] } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerYear, setPickerYear] = useState(() => new Date().getFullYear());
+  const [pickerYear, setPickerYear] = useState(() => today.getFullYear());
+  // Begitu jam simulasi termuat, arahkan tampilan awal ke tanggal simulasi (sekali saja).
+  const [viewSynced, setViewSynced] = useState(false);
+  if (simMs !== null && !viewSynced) {
+    setViewSynced(true);
+    setWeekStart(getMonday(today));
+    setMonthStart(new Date(today.getFullYear(), today.getMonth(), 1));
+    setPickerYear(today.getFullYear());
+  }
   const pickerRef = useRef<HTMLDivElement>(null);
-  const todayStr = toDateStr(new Date());
+  const todayStr = toDateStr(today);
 
+  const loadKonten = () => { fetch('/api/konten').then(r => r.json()).then(setKontenList); };
   useEffect(() => {
     fetch('/api/konten').then(r => r.json()).then(setKontenList);
   }, []);
+  useClockRefresh(loadKonten);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -303,7 +315,7 @@ export default function KalenderPage() {
     }
   }
   function goNow() {
-    const n = new Date();
+    const n = today;
     setWeekStart(getMonday(n));
     setMonthStart(new Date(n.getFullYear(), n.getMonth(), 1));
   }

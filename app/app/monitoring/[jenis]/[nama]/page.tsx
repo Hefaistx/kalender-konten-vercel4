@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { formatKontenKode, formatPicLabel } from '@/lib/pic-utils';
 import { fmtDurasi, fmtWib } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow } from '@/lib/use-sim-now';
 import type { DetailJenis } from '@/lib/sla-report';
 
 // Hasil API (tanggal sebagai teks ISO)
@@ -51,6 +52,7 @@ export default function MonitoringDetailPage({ params }: { params: Promise<{ jen
   const jenis = jenisParam as DetailJenis;
   const nama = decodeURIComponent(namaParam);
   const [data, setData] = useState<Resp | null>(null);
+  const simMs = useSimNow();
   const [filter, setFilter] = useState<{ bulan: string; tahun: string }>({ bulan: '', tahun: '' });
 
   const load = useCallback(async () => {
@@ -97,7 +99,7 @@ export default function MonitoringDetailPage({ params }: { params: Promise<{ jen
       <Link href={`/monitoring?${back}`} className="text-sm text-blue-600 hover:underline">← Kembali ke Monitoring SLA</Link>
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Detail {JUDUL[jenis]}: {jenis === 'produksi' ? formatPicLabel(nama) : nama}</h1>
-        <p className="text-sm text-slate-400 mt-0.5">Periode {periode}, dihitung dari tanggal tayang. Rincian di balik angka pada tab {JUDUL[jenis]}. Waktu simulasi {fmtWib(data.now)}.</p>
+        <p className="text-sm text-slate-400 mt-0.5">Periode {periode}, dihitung dari tanggal tayang. Rincian di balik angka pada tab {JUDUL[jenis]}. Waktu simulasi {fmtWib(simMs !== null ? new Date(simMs).toISOString() : data.now)}.</p>
       </div>
 
       <div className={`grid grid-cols-2 gap-4 ${kartu.length === 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>

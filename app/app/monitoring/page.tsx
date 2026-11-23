@@ -7,6 +7,7 @@ import StatusBadge, { statusLabel } from '../components/StatusBadge';
 import { formatKontenKode, formatPicLabel } from '@/lib/pic-utils';
 import { fmtDurasi, fmtJam, fmtWib } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow } from '@/lib/use-sim-now';
 import { unduhExcel as exportExcel } from '@/lib/export-excel';
 import ExportButtons from '../components/ExportButtons';
 import { FilterCard, PillTabs, SelectField } from '../components/FilterCard';
@@ -108,6 +109,7 @@ const TAHAP_OPSI = [
 export default function MonitoringPage() {
   const router = useRouter();
   const [data, setData] = useState<Data | null>(null);
+  const simMs = useSimNow();
   const [tab, setTab] = useState<Tab>('konten');
   const [applied, setApplied] = useState<Filter>(NO_FILTER);
   const [draft, setDraft] = useState<Filter>(NO_FILTER);
@@ -216,7 +218,7 @@ export default function MonitoringPage() {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">Monitoring SLA</h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Ketepatan waktu produksi, approval, dan upload pada konten yang sudah diplotting. Periode dihitung dari tanggal tayang. Waktu simulasi {fmtWib(data.now)}.
+            Ketepatan waktu produksi, approval, dan upload pada konten yang sudah diplotting. Periode dihitung dari tanggal tayang. Waktu simulasi {fmtWib(simMs !== null ? new Date(simMs).toISOString() : data.now)}.
           </p>
         </div>
         <ExportButtons onExcel={unduhTab} />

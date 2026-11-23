@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { USER_NAMES } from '@/lib/pic-utils';
 import { fmtWib } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow } from '@/lib/use-sim-now';
 
 type Notif = { id: string; level: 'info' | 'warning' | 'danger'; title: string; detail: string; konten_id: number };
 
@@ -17,18 +18,15 @@ const LEVEL: Record<Notif['level'], { cls: string; dot: string; label: string }>
 export default function NotifikasiPage() {
   const [userId, setUserId] = useState('');
   const [items, setItems] = useState<Notif[]>([]);
-  const [now, setNow] = useState('');
+  const simMs = useSimNow();
+  const now = simMs !== null ? new Date(simMs).toISOString() : '';
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     const uid = localStorage.getItem('active_user_id') ?? '';
     setUserId(uid);
-    const [n, c] = await Promise.all([
-      uid ? fetch(`/api/sla/notifications?user_id=${uid}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : [])) : Promise.resolve([]),
-      fetch('/api/sim-clock', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)),
-    ]);
+    const n = uid ? await fetch(`/api/sla/notifications?user_id=${uid}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : [])) : [];
     setItems(Array.isArray(n) ? n : []);
-    if (c) setNow(c.now);
     setLoaded(true);
   }, []);
 
