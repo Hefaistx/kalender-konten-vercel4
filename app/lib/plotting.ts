@@ -1,6 +1,6 @@
 import { query } from '@/lib/db';
 import { computePlan, Durasi, PlanTahap, toWib } from '@/lib/sla';
-import { KontenSla, buildDurasi, findCollisions, getPicOptions, getWaktuTahapan } from '@/lib/sla-db';
+import { KontenSla, buildDurasi, findPlottingConflicts, getPicOptions, getWaktuTahapan } from '@/lib/sla-db';
 
 export type BobotRow = { id: number; bobot: 'major' | 'minor'; jenis_konten_id: number; durasi_menit: number };
 
@@ -57,9 +57,12 @@ export async function buildPlotting(i: PlottingInput): Promise<PlottingResult> {
     now: i.now,
   });
   const warnings = [...result.warnings];
-  if (!result.errors.length) {
-    warnings.push(...(await findCollisions(konten.id, i.picIds, result.tahap)));
+  const planErrors = [...result.errors];
+  if (result.tahap.length) {
+    const c = await findPlottingConflicts(konten.id, i.picIds, result.tahap);
+    planErrors.push(...c.errors);
+    warnings.push(...c.warnings);
   }
   const jamManager = result.tahap.length ? toWib(i.tanggalProduksi, i.jamManager) : null;
-  return { plan: result.tahap, errors: result.errors, warnings, durasi, bobot, jamManager };
+  return { plan: result.tahap, errors: planErrors, warnings, durasi, bobot, jamManager };
 }

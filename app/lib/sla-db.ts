@@ -3,12 +3,13 @@ import {
   APPROVAL_TAHAP,
   Durasi,
   PlanTahap,
-  TAHAP_LABEL,
+  JendelaLain,
   TahapKode,
   TahapRow,
   addMinutes,
   approvalBatas,
-  fmtJam,
+  approvalBentrokWarnings,
+  picBentrokErrors,
   statusSla,
   unggahBatas,
 } from '@/lib/sla';
@@ -221,13 +222,14 @@ export function nextApproval(tahap: TahapKode): TahapKode | null {
   return i >= 0 && i < APPROVAL_TAHAP.length - 1 ? APPROVAL_TAHAP[i + 1] : null;
 }
 
-// ---------- bentrok jadwal (peringatan, bukan penolakan) ----------
+// ---------- bentrok jadwal (PIC: blokir, approval: peringatan) ----------
 
-function overlap(aMulai: Date, aSelesai: Date, bMulai: Date, bSelesai: Date): boolean {
-  return aMulai < bSelesai && bMulai < aSelesai;
-}
-
-export async function findCollisions(kontenId: number, picIds: number[], plan: PlanTahap[]): Promise<string[]> {
+export async function findPlottingConflicts(
+  kontenId: number,
+  picIds: number[],
+  plan: PlanTahap[]
+): Promise<{ errors: string[]; warnings: string[] }> {
+  const errors: string[] = [];
   const warnings: string[] = [];
   const prod = plan.find(t => t.tahap === 'produksi');
 
@@ -243,15 +245,15 @@ export async function findCollisions(kontenId: number, picIds: number[], plan: P
          AND k.workflow_status NOT IN ('done', 'cancelled', 'taken_down', 'waiting_publish')`,
       [kontenId, picIds]
     );
+    const lain: JendelaLain[] = [];
     for (const r of rows) {
       const mulai = toDate(r.tahap === 'revisi' ? r.tersedia_at : r.rencana_mulai);
       const selesai = toDate(r.tahap === 'revisi' ? r.batas_at : r.rencana_selesai);
-      if (mulai && selesai && overlap(prod.mulai, prod.selesai, mulai, selesai)) {
-        warnings.push(
-          `PIC ${r.pic_nama} bentrok dengan "${r.judul}" (${r.tahap === 'revisi' ? 'revisi' : 'produksi'} ${fmtJam(mulai)}-${fmtJam(selesai)}).`
-        );
+      if (mulai && selesai) {
+        lain.push({ judul: String(r.judul), picNama: String(r.pic_nama), jenis: r.tahap === 'revisi' ? 'revisi' : 'produksi', mulai, selesai });
       }
     }
+    errors.push(...picBentrokErrors(prod, lain));
   }
 
   for (const t of plan.filter(p => (APPROVAL_TAHAP as string[]).includes(p.tahap))) {
@@ -262,15 +264,21 @@ export async function findCollisions(kontenId: number, picIds: number[], plan: P
          AND k.workflow_status NOT IN ('done', 'cancelled', 'taken_down', 'waiting_publish')`,
       [kontenId, t.tahap]
     );
+    const lain: JendelaLain[] = [];
     for (const r of rows) {
       const mulai = toDate(r.rencana_mulai) ?? toDate(r.tersedia_at);
       const selesai = toDate(r.rencana_selesai) ?? toDate(r.batas_at);
-      if (mulai && selesai && overlap(t.mulai, t.selesai, mulai, selesai)) {
-        warnings.push(`${TAHAP_LABEL[t.tahap]} bentrok dengan "${r.judul}" (${fmtJam(mulai)}-${fmtJam(selesai)}).`);
-      }
+      if (mulai && selesai) lain.push({ judul: String(r.judul), mulai, selesai });
     }
+    warnings.push(...approvalBentrokWarnings(t, lain));
   }
-  return warnings;
+  return { errors, warnings };
+}
+
+/** Semua bentrok sebagai peringatan (dipakai saat Jam Tayang berubah dan plotting yang ada tidak diubah). */
+export async function findCollisions(kontenId: number, picIds: number[], plan: PlanTahap[]): Promise<string[]> {
+  const c = await findPlottingConflicts(kontenId, picIds, plan);
+  return [...c.errors, ...c.warnings];
 }
 
 export { addMinutes };

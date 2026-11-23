@@ -203,8 +203,11 @@ export function computePlan(input: PlanInput): PlanResult {
   if (tanggalProduksi < hariIni) {
     errors.push(`Tanggal produksi ${tanggalProduksi} sudah lewat (hari ini ${hariIni}).`);
   }
-  if (tanggalProduksi > tanggalTayang) {
-    errors.push(`Tanggal produksi ${tanggalProduksi} melewati tanggal tayang ${tanggalTayang}.`);
+  if (tanggalProduksi >= tanggalTayang) {
+    errors.push(
+      `Tanggal produksi ${tanggalProduksi} harus lebih awal dari tanggal tayang ${tanggalTayang}. ` +
+        `Pilih tanggal produksi paling lambat satu hari sebelum tanggal tayang.`
+    );
   }
   if (prodStart < lantai) {
     errors.push(
@@ -241,6 +244,34 @@ export function computePlan(input: PlanInput): PlanResult {
   }
 
   return { tahap, errors, warnings };
+}
+
+// ---------- bentrok jadwal plotting ----------
+
+export type JendelaLain = { judul: string; picNama?: string; jenis?: 'produksi' | 'revisi'; mulai: Date; selesai: Date };
+
+/** Dua jendela waktu bentrok bila beririsan; bersentuhan (selesai = mulai) tidak dihitung bentrok. */
+export function jendelaBentrok(aMulai: Date, aSelesai: Date, bMulai: Date, bSelesai: Date): boolean {
+  return aMulai < bSelesai && bMulai < aSelesai;
+}
+
+/** Blokir (error): jendela produksi PIC beririsan dengan jendela produksi konten lain milik PIC yang sama. */
+export function picBentrokErrors(prod: { mulai: Date; selesai: Date }, lain: JendelaLain[]): string[] {
+  return lain
+    .filter(o => jendelaBentrok(prod.mulai, prod.selesai, o.mulai, o.selesai))
+    .map(
+      o =>
+        `Jadwal produksi bentrok: PIC ${o.picNama ?? ''} sudah mengerjakan "${o.judul}" ` +
+        `(${o.jenis === 'revisi' ? 'revisi' : 'produksi'} ${wibHHmm(o.mulai)}-${wibHHmm(o.selesai)}). ` +
+        `Pilih PIC lain atau geser jam agar tidak beririsan.`
+    );
+}
+
+/** Peringatan saja: jendela approval beririsan dengan konten lain pada approver yang sama. */
+export function approvalBentrokWarnings(tahap: PlanTahap, lain: JendelaLain[]): string[] {
+  return lain
+    .filter(o => jendelaBentrok(tahap.mulai, tahap.selesai, o.mulai, o.selesai))
+    .map(o => `${TAHAP_LABEL[tahap.tahap]} bentrok dengan "${o.judul}" (${wibHHmm(o.mulai)}-${wibHHmm(o.selesai)}).`);
 }
 
 // ---------- jam SLA tiap tahap ----------
