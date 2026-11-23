@@ -9,7 +9,7 @@ import {
   addMinutes,
   approvalBatas,
   fmtJam,
-  overMinutes,
+  statusSla,
   unggahBatas,
 } from '@/lib/sla';
 
@@ -202,13 +202,13 @@ export async function closeTahap(
   opts: { keputusan?: 'approve' | 'reject' | null; actorUserId?: number | null } = {}
 ): Promise<void> {
   const batas = row.batas_at;
-  const over = batas ? overMinutes(now, batas) : 0;
+  const { hasil, overMenit: over } = statusSla(now, batas);
   await query(
     `UPDATE konten_tahap
      SET selesai_at = $1, hasil = $2, over_menit = $3, keputusan = $4, actor_user_id = $5,
          mulai_at = COALESCE(mulai_at, tersedia_at)
      WHERE id = $6`,
-    [now.toISOString(), over > 0 ? 'over' : 'on_time', over, opts.keputusan ?? null, opts.actorUserId ?? null, row.id]
+    [now.toISOString(), hasil, over, opts.keputusan ?? null, opts.actorUserId ?? null, row.id]
   );
 }
 

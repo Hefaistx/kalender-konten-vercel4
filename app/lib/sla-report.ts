@@ -15,6 +15,8 @@ import {
   overMinutes,
   projectTayang,
   Projection,
+  StatusTayang,
+  statusTayangKonten,
 } from '@/lib/sla';
 import { TahapDb, getPicOptions, getTahapRows } from '@/lib/sla-db';
 
@@ -83,7 +85,7 @@ function projectionOf(k: KontenLoaded, now: Date): Projection | null {
 const isRevisi = (tingkat: 'minor' | 'major') => (t: TahapDb) => t.tahap === 'revisi' && (t.tingkat_revisi ?? '').toLowerCase() === tingkat;
 
 /** Status tayang konten: hanya soal jam tayang. Tahap yang over dilaporkan terpisah (tahap_over). */
-export type StatusTayang = 'tepat_waktu' | 'terlambat' | 'diperkirakan_terlambat' | 'berjalan';
+export type { StatusTayang };
 
 /** Satu tahap yang Over (sudah selesai) milik seorang pelaku, lengkap dengan kontennya untuk popup. */
 export type TerlambatItem = {
@@ -189,11 +191,13 @@ function tahapViews(k: KontenLoaded, now: Date): TahapView[] {
 }
 
 function statusTayangOf(k: KontenLoaded, now: Date, proj: Projection | null): StatusTayang {
-  if (k.workflow_status === 'done' || k.workflow_status === 'taken_down') {
-    return (k.kelebihan_tayang_menit ?? 0) > 0 ? 'terlambat' : 'tepat_waktu';
-  }
-  if (k.jam_tayang && now > k.jam_tayang) return 'terlambat'; // jam tayang sudah lewat dan link belum diunggah
-  return proj?.melewatiJamTayang ? 'diperkirakan_terlambat' : 'berjalan';
+  return statusTayangKonten({
+    now,
+    workflowStatus: k.workflow_status,
+    jamTayang: k.jam_tayang,
+    kelebihanTayangMenit: k.kelebihan_tayang_menit,
+    melewatiJamTayang: !!proj?.melewatiJamTayang,
+  });
 }
 
 /** Tahap yang melewati batasnya: yang sudah selesai dengan hasil over, atau yang masih berjalan dan sudah lewat batas. */

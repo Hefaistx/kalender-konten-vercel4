@@ -105,6 +105,31 @@ export function overMinutes(selesai: Date, batas: Date): number {
   return diff > 0 ? Math.ceil(diff) : 0;
 }
 
+export type StatusSla = 'on_time' | 'over';
+
+/** Status SLA sebuah tahap: Over bila selesai setelah batasnya, selesai tepat di batas masih On-time. */
+export function statusSla(selesai: Date, batas: Date | null | undefined): { hasil: StatusSla; overMenit: number } {
+  const over = batas ? overMinutes(selesai, batas) : 0;
+  return { hasil: over > 0 ? 'over' : 'on_time', overMenit: over };
+}
+
+export type StatusTayang = 'tepat_waktu' | 'terlambat' | 'diperkirakan_terlambat' | 'berjalan';
+
+/** Status tayang konten: hanya soal jam tayang. `now` diberikan eksplisit (waktu simulasi). */
+export function statusTayangKonten(a: {
+  now: Date;
+  workflowStatus: string;
+  jamTayang: Date | null;
+  kelebihanTayangMenit: number | null;
+  melewatiJamTayang: boolean;
+}): StatusTayang {
+  if (a.workflowStatus === 'done' || a.workflowStatus === 'taken_down') {
+    return (a.kelebihanTayangMenit ?? 0) > 0 ? 'terlambat' : 'tepat_waktu';
+  }
+  if (a.jamTayang && a.now > a.jamTayang) return 'terlambat';
+  return a.melewatiJamTayang ? 'diperkirakan_terlambat' : 'berjalan';
+}
+
 export function fmtDurasi(minutes: number): string {
   const m = Math.round(Math.abs(minutes));
   if (m < 60) return `${m} menit`;
