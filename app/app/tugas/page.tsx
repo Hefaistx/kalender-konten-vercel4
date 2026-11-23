@@ -9,7 +9,7 @@ import { StatusTayangChip, type Tayang, type TahapTerlambat } from '../component
 import { useClockRefresh } from '@/lib/use-clock-refresh';
 import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
 import { wibDayAsLocal } from '@/lib/sim-now';
-import { RequestTypeBadge, RequestDetails, type PauseRequestItem } from './request-types';
+import { RequestTypeBadge, RequestDetails, type PauseRequestItem, type RescheduleRequestItem, type RequestType } from './request-types';
 
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -33,9 +33,13 @@ type KontenItem = {
   current_attempt: number | null;
   tahap_aktif: { tahap: string; attempt: number; tersedia_at: string; batas_at: string | null; durasi_menit: number } | null;
   pause?: PauseRequestItem; // terisi bila baris ini permintaan Pause
+  reschedule?: RescheduleRequestItem; // terisi bila baris ini permintaan Reschedule
 };
 
 type PauseApi = PauseRequestItem & { konten_id: number };
+type RescheduleApi = RescheduleRequestItem & { konten_id: number };
+
+const jenisBaris = (k: KontenItem): RequestType => (k.pause ? 'pause' : k.reschedule ? 'reschedule' : 'approval_konten');
 
 type FilterState = {
   tanggalDari: string; tanggalSampai: string;
@@ -175,6 +179,7 @@ export default function ApprovalPage() {
   const [list, setList] = useState<KontenItem[]>([]);
   const [pauseList, setPauseList] = useState<PauseApi[]>([]);
   const [pauseError, setPauseError] = useState('');
+  const [reschedList, setReschedList] = useState<RescheduleApi[]>([]);
   const [role, setRole] = useState('');
   const [userId, setUserId] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -194,6 +199,7 @@ export default function ApprovalPage() {
     setRole(USER_MAP[uid] ?? '');
     fetch('/api/konten').then(r => r.json()).then(setList);
     fetch('/api/pause', { cache: 'no-store' }).then(r => (r.ok ? r.json() : [])).then(setPauseList).catch(() => setPauseList([]));
+    fetch('/api/reschedule', { cache: 'no-store' }).then(r => (r.ok ? r.json() : [])).then(setReschedList).catch(() => setReschedList([]));
     fetch('/api/sla/monitoring', { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then((m: { konten: { id: number; status_tayang: Tayang; tahap_over: TahapTerlambat[] }[] } | null) => {
@@ -229,7 +235,29 @@ export default function ApprovalPage() {
       const k = safeList.find(x => x.id === p.konten_id);
       return k ? [{ ...k, pause: p }] : [];
     });
-  const displayTasks = [...pauseTasks, ...kontenTasks];
+  // Permintaan Reschedule: satu tahap, hanya Manager BDSM yang memutuskan; "Semua Proses" melihat semuanya.
+  const reschedTasks: KontenItem[] = (Array.isArray(reschedList) ? reschedList : [])
+    .filter(() => approvalTab === 'semua-proses' || role === 'manager_smbd')
+    .flatMap(r => {
+      const k = safeList.find(x => x.id === r.konten_id);
+      return k ? [{ ...k, reschedule: r }] : [];
+    });
+  const displayTasks = [...reschedTasks, ...pauseTasks, ...kontenTasks];
+
+  async function keputusanReschedule(reschedId: number, action: 'approve' | 'reject') {
+    let alasan = '';
+    if (action === 'reject') {
+      alasan = window.prompt('Alasan menolak Reschedule (opsional):') ?? '';
+    }
+    setPauseError('');
+    const res = await fetch(`/api/reschedule/${reschedId}/keputusan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, alasan, user_id: userId }),
+    });
+    if (!res.ok) setPauseError((await res.json()).error ?? 'Gagal menyimpan keputusan');
+    loadData(userId);
+  }
 
   async function keputusanPause(pauseId: number, action: 'approve' | 'reject') {
     let alasan = '';
@@ -474,9 +502,9 @@ export default function ApprovalPage() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pagedTasks.map((k, idx) => (
-                <tr key={`${k.id}-${k.pause?.id ?? 'a'}`} className="hover:bg-slate-50 transition-colors">
+                <tr key={`${k.id}-${jenisBaris(k)}-${k.pause?.id ?? k.reschedule?.id ?? 'a'}`} className="hover:bg-slate-50 transition-colors">
                   <td className="px-4 py-3.5 text-slate-400 text-xs">{(safePage - 1) * pageSize + idx + 1}</td>
-                  <td className="px-4 py-3.5"><RequestTypeBadge type={k.pause ? 'pause' : 'approval_konten'} /></td>
+                  <td className="px-4 py-3.5"><RequestTypeBadge type={jenisBaris(k)} /></td>
                   <td className="px-4 py-3.5 text-slate-400 text-xs font-mono whitespace-nowrap">
                     {formatKontenKode(k)}
                     {(k.current_attempt ?? 1) > 1 && (
@@ -499,7 +527,7 @@ export default function ApprovalPage() {
                   <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatPicLabel(k.pic_name)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasiStr(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
-                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap tabular-nums">{k.tahap_aktif?.batas_at && !k.pause ? (
+                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap tabular-nums">{k.tahap_aktif?.batas_at && !k.pause && !k.reschedule ? (
                     <>
                       {fmtJam(k.tahap_aktif.batas_at)}
                       <span className="block text-xs text-slate-400">{wibDateStr(new Date(k.tahap_aktif.batas_at)).split('-').reverse().join('-')}</span>
@@ -507,7 +535,7 @@ export default function ApprovalPage() {
                   ) : '-'}</td>
                   <td className="px-4 py-3.5 whitespace-nowrap tabular-nums">
                     {(() => {
-                      if (!k.tahap_aktif?.batas_at || !nowIso || k.pause) return <span className="text-slate-400">-</span>;
+                      if (!k.tahap_aktif?.batas_at || !nowIso || k.pause || k.reschedule) return <span className="text-slate-400">-</span>;
                       const sisa = diffMinutes(new Date(k.tahap_aktif.batas_at), new Date(nowIso));
                       return sisa >= 0
                         ? <span className={sisa <= 5 ? 'text-amber-600 font-semibold' : 'text-slate-600'}>{fmtDurasi(sisa)}</span>
@@ -517,11 +545,19 @@ export default function ApprovalPage() {
                   <td className="px-4 py-3.5">
                     {tayangMap[k.id] ? <StatusTayangChip chip={tayangMap[k.id].status_tayang} /> : <span className="text-slate-400">-</span>}
                   </td>
-                  <td className="px-4 py-3.5 text-slate-600"><RequestDetails type={k.pause ? 'pause' : 'approval_konten'} item={k.pause ?? k} /></td>
+                  <td className="px-4 py-3.5 text-slate-600"><RequestDetails type={jenisBaris(k)} item={k.pause ?? k.reschedule ?? k} /></td>
                   {approvalTab === 'semua-proses' && (
                     <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
                   )}
                   <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                    {k.reschedule && role === 'manager_smbd' && (
+                      <>
+                        <button onClick={() => keputusanReschedule(k.reschedule!.id, 'approve')}
+                          className="mr-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer">Setujui</button>
+                        <button onClick={() => keputusanReschedule(k.reschedule!.id, 'reject')}
+                          className="mr-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer">Tolak</button>
+                      </>
+                    )}
                     {k.pause && k.pause.status === pauseStageStatus && (
                       <>
                         <button onClick={() => keputusanPause(k.pause!.id, 'approve')}

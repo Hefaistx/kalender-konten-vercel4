@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
 import { addMinutes, cekJamTayangBesok, punyaSla, cekJarakJamTayang, computePlan, toWib, wibDateStr, wibHHmm } from '@/lib/sla';
+import { alasanTerkunciReschedule } from '@/lib/reschedule';
+import { kontenTerkunciReschedule } from '@/lib/reschedule-db';
 import { findCollisions, getJamTayangLain, getKonten, getKontenPics, getTahapRows, getUser, getWaktuTahapan } from '@/lib/sla-db';
 
 // Selama produksi belum dimulai, jam tayang boleh diset atau diubah.
@@ -25,6 +27,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!BISA_DISET.includes(konten.workflow_status)) {
       return NextResponse.json({ error: 'Produksi sudah dimulai, jam tayang tidak bisa diubah' }, { status: 400 });
     }
+    const terkunci = alasanTerkunciReschedule(await kontenTerkunciReschedule(konten.id), 'Mengubah Jam Tayang');
+    if (terkunci) return NextResponse.json({ error: terkunci }, { status: 400 });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal ?? '') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(jam ?? '')) {
       return NextResponse.json({ error: 'Tanggal dan jam tayang wajib diisi' }, { status: 400 });
     }
