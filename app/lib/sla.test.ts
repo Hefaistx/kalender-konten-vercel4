@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addMinutes,
+  approvalBatas,
+  computePlan,
+  projectTayang,
+  statusSla,
+  statusTayangKonten,
+  toWib,
+  unggahBatas,
+  wibHHmm,
+  type Durasi,
+  type TahapRow,
+} from './sla';
+
+const durasi: Durasi = { produksi: 120, head_multimedia: 30, head_dm: 30, manager_smbd: 30, unggah: 15 };
+const at = (hhmm: string, tgl = '2026-12-01') => toWib(tgl, hhmm);
+const jam = (d: Date) => wibHHmm(d);
+
+describe('rencana: hitung mundur dari Jam Mulai Approval Manager', () => {
+  const plan = computePlan({
+    tanggalProduksi: '2026-12-01',
+    jamManager: '12:00',
+    jamTayang: at('15:00'),
+    durasi,
+    now: at('08:00'),
+  });
+  const by = (t: string) => plan.tahap.find(x => x.tahap === t)!;
+
+  it('menyusun tahap mundur dari jam Manager', () => {
+    expect(plan.errors).toEqual([]);
+    expect(plan.warnings).toEqual([]);
+    expect([jam(by('manager_smbd').mulai), jam(by('manager_smbd').selesai)]).toEqual(['12:00', '12:30']);
+    expect([jam(by('head_dm').mulai), jam(by('head_dm').selesai)]).toEqual(['11:30', '12:00']);
+    expect([jam(by('head_multimedia').mulai), jam(by('head_multimedia').selesai)]).toEqual(['11:00', '11:30']);
+    expect([jam(by('produksi').mulai), jam(by('produksi').selesai)]).toEqual(['09:00', '11:00']);
+  });
+
+  it('jadwal upload dihitung mundur dari jam tayang', () => {
+    expect([jam(by('unggah').mulai), jam(by('unggah').selesai)]).toEqual(['14:45', '15:00']);
+  });
+
+  it('menolak jam Manager yang membuat produksi mulai sebelum jam kerja', () => {
+    const r = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '09:00', jamTayang: at('15:00'), durasi, now: at('07:00') });
+    expect(r.errors.some(e => e.includes('lebih awal dari 08:00'))).toBe(true);
+  });
+
+  it('jam Manager paling lambat 14:15 untuk tayang 15:00 dan upload 15 menit', () => {
+    const pas = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '14:15', jamTayang: at('15:00'), durasi, now: at('08:00') });
+    expect(pas.errors.some(e => e.includes('Jam Manager'))).toBe(false);
+    const telat = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '14:16', jamTayang: at('15:00'), durasi, now: at('08:00') });
+    expect(telat.errors.some(e => e.includes('Jam Manager paling lambat 14:15'))).toBe(true);
+  });
+
+  it('now menentukan error batas produksi lewat dan warning mulai produksi', () => {
+    const lewat = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '12:00', jamTayang: at('15:00'), durasi, now: at('11:00') });
+    expect(lewat.errors.some(e => e.includes('sudah lewat dari waktu sekarang'))).toBe(true);
+    const sebagian = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '12:00', jamTayang: at('15:00'), durasi, now: at('10:00') });
+    expect(sebagian.errors).toEqual([]);
+    expect(sebagian.warnings.some(w => w.includes('09:00 sudah lewat'))).toBe(true);
+  });
+
+  it('menolak tanggal produksi yang sudah lewat menurut now', () => {
+    const r = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '12:00', jamTayang: at('15:00'), durasi, now: at('08:00', '2026-12-02') });
+    expect(r.errors.some(e => e.includes('sudah lewat (hari ini 2026-12-02)'))).toBe(true);
+  });
+
+  it('input tidak lengkap menghasilkan error tanpa tahap', () => {
+    const r = computePlan({ tanggalProduksi: '', jamManager: '', jamTayang: at('15:00'), durasi, now: at('08:00') });
+    expect(r.tahap).toEqual([]);
+    expect(r.errors).toHaveLength(2);
+  });
+});
+
+describe('batas approval dan upload tiap tahap', () => {
+  it('approval: batas = jam mulai + durasi', () => {
+    expect(jam(approvalBatas({ tersedia: at('10:00'), durasi: 30, siklusPertama: false }))).toBe('10:30');
+  });
+
+  it('approval siklus pertama tidak mulai lebih awal dari mulai rencana', () => {
+    const a = { tersedia: at('10:00'), rencanaMulai: at('11:30'), durasi: 30 };
+    expect(jam(approvalBatas({ ...a, siklusPertama: true }))).toBe('12:00');
+    expect(jam(approvalBatas({ ...a, siklusPertama: false }))).toBe('10:30');
+  });
+
+  it('approval: rencana yang sudah lewat tidak menggeser jam mulai', () => {
+    expect(jam(approvalBatas({ tersedia: at('12:00'), rencanaMulai: at('11:00'), durasi: 30, siklusPertama: true }))).toBe('12:30');
+  });
+
+  it('upload: batas = jam tayang bila tersedia sebelum (jam tayang - durasi)', () => {
+    expect(jam(unggahBatas({ tersedia: at('13:00'), jamTayang: at('15:00'), durasi: 15 }))).toBe('15:00');
+  });
+
+  it('upload: tersedia setelah (jam tayang - durasi) maka batas = tersedia + durasi', () => {
+    expect(jam(unggahBatas({ tersedia: at('14:50'), jamTayang: at('15:00'), durasi: 15 }))).toBe('15:05');
+  });
+});
+
+describe('Status SLA tahap', () => {
+  const batas = at('12:00');
+  it('selesai sebelum batas On-time', () => {
+    expect(statusSla(at('11:59'), batas)).toEqual({ hasil: 'on_time', overMenit: 0 });
+  });
+  it('selesai tepat di batas On-time', () => {
+    expect(statusSla(batas, batas)).toEqual({ hasil: 'on_time', overMenit: 0 });
+  });
+  it('satu menit setelah batas Over', () => {
+    expect(statusSla(addMinutes(batas, 1), batas)).toEqual({ hasil: 'over', overMenit: 1 });
+  });
+  it('kelebihan waktu dibulatkan ke atas ke menit', () => {
+    expect(statusSla(new Date(batas.getTime() + 1000), batas)).toEqual({ hasil: 'over', overMenit: 1 });
+  });
+  it('tanpa batas selalu On-time', () => {
+    expect(statusSla(batas, null).hasil).toBe('on_time');
+  });
+});
+
+describe('Status SLA konten (status tayang)', () => {
+  const jamTayang = at('15:00');
+  const base = { jamTayang, kelebihanTayangMenit: null, melewatiJamTayang: false };
+
+  it('selesai tepat jam tayang On-time (kelebihan 0)', () => {
+    expect(statusTayangKonten({ ...base, now: at('15:30'), workflowStatus: 'done', kelebihanTayangMenit: 0 })).toBe('tepat_waktu');
+  });
+  it('selesai satu menit setelah jam tayang Over', () => {
+    expect(statusTayangKonten({ ...base, now: at('15:30'), workflowStatus: 'done', kelebihanTayangMenit: 1 })).toBe('terlambat');
+  });
+  it('belum selesai: tepat jam tayang masih berjalan, semenit setelahnya Over', () => {
+    expect(statusTayangKonten({ ...base, now: at('15:00'), workflowStatus: 'waiting_publish' })).toBe('berjalan');
+    expect(statusTayangKonten({ ...base, now: at('15:01'), workflowStatus: 'waiting_publish' })).toBe('terlambat');
+  });
+  it('proyeksi melewati jam tayang menjadi diperkirakan terlambat', () => {
+    expect(statusTayangKonten({ ...base, now: at('13:00'), workflowStatus: 'pending_manager_smbd', melewatiJamTayang: true })).toBe('diperkirakan_terlambat');
+  });
+});
+
+describe('proyeksi tayang', () => {
+  const row = (r: Partial<TahapRow> & Pick<TahapRow, 'tahap'>): TahapRow => ({
+    attempt: 1, durasi_menit: 30, rencana_mulai: null, rencana_selesai: null, tersedia_at: null, batas_at: null, selesai_at: null, ...r,
+  });
+
+  it('konten selesai atau batal tidak diproyeksikan', () => {
+    for (const status of ['done', 'cancelled', 'taken_down']) {
+      expect(projectTayang({ now: at('10:00'), jamTayang: at('15:00'), status, attempt: 1, rows: [] })).toBeNull();
+    }
+  });
+
+  it('belum diplot tidak diproyeksikan', () => {
+    expect(projectTayang({ now: at('10:00'), jamTayang: at('15:00'), status: 'draft', attempt: 1, rows: [] })).toBeNull();
+  });
+
+  it('menunggu approval Manager: selesai di batas, tayang tepat waktu', () => {
+    const p = projectTayang({
+      now: at('12:10'), jamTayang: at('15:00'), status: 'pending_manager_smbd', attempt: 1,
+      rows: [
+        row({ tahap: 'manager_smbd', tersedia_at: at('12:00'), batas_at: at('12:30'), rencana_mulai: at('12:00') }),
+        row({ tahap: 'unggah', durasi_menit: 15, rencana_mulai: at('14:45') }),
+      ],
+    })!;
+    expect(jam(p.stages[0].selesai)).toBe('12:30');
+    expect(jam(p.selesaiUnggah)).toBe('15:00');
+    expect(p.kelebihanMenit).toBe(0);
+    expect(p.melewatiJamTayang).toBe(false);
+  });
+
+  it('batas Manager sudah lewat: proyeksi memakai now, upload melewati jam tayang', () => {
+    const p = projectTayang({
+      now: at('14:50'), jamTayang: at('15:00'), status: 'pending_manager_smbd', attempt: 1,
+      rows: [
+        row({ tahap: 'manager_smbd', tersedia_at: at('12:00'), batas_at: at('12:30') }),
+        row({ tahap: 'unggah', durasi_menit: 15 }),
+      ],
+    })!;
+    expect(jam(p.selesaiUnggah)).toBe('15:05');
+    expect(p.kelebihanMenit).toBe(5);
+    expect(p.melewatiJamTayang).toBe(true);
+  });
+
+  it('menunggu publikasi: selesai tepat jam tayang tidak melewati, semenit lebih Over', () => {
+    const up = row({ tahap: 'unggah', durasi_menit: 15, tersedia_at: at('13:00'), rencana_mulai: at('14:45') });
+    const tepat = projectTayang({ now: at('14:45'), jamTayang: at('15:00'), status: 'waiting_publish', attempt: 1, rows: [up] })!;
+    expect(tepat.kelebihanMenit).toBe(0);
+    expect(tepat.melewatiJamTayang).toBe(false);
+    const telat = projectTayang({ now: at('15:01'), jamTayang: at('15:00'), status: 'waiting_publish', attempt: 1, rows: [up] })!;
+    expect(telat.kelebihanMenit).toBe(1);
+    expect(telat.melewatiJamTayang).toBe(true);
+  });
+});
