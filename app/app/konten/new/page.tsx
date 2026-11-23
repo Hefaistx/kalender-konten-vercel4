@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import LokasiPicker, { type LokasiValue } from '../../components/LokasiPicker';
 import { USER_ROLES } from '@/lib/pic-utils';
+import { tanggalTayangMinimal, wibDateStr, type KategoriKonten } from '@/lib/sla';
+import { useSimNowOr } from '@/lib/use-sim-now';
 
 type Option = { id: number; nama: string };
 type PicOption = { id: number; nama: string };
@@ -86,8 +88,11 @@ export default function NewKontenPage() {
   const router = useRouter();
   const [masters, setMasters] = useState<Record<string, Option[]>>({});
   const [jenisKontenList, setJenisKontenList] = useState<JenisKontenOption[]>([]);
+  const simNow = new Date(useSimNowOr());
+  const [kategori, setKategori] = useState<KategoriKonten>('sosmed');
+  const nonSosmed = kategori === 'non_sosmed';
   const [form, setForm] = useState({
-    tanggal_tayang: '',
+    tanggal_tayang: '', tanggal_produksi: '',
     akun_id: '', jenis_konten_id: '', tipe_konten_id: '',
     pic_id: '',
     catatan: '', referensi_konten: '', materi: '',
@@ -134,8 +139,31 @@ export default function NewKontenPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (!form.tanggal_tayang) return setError('Tanggal tayang wajib diisi');
+    if (!nonSosmed && !form.tanggal_tayang) return setError('Tanggal tayang wajib diisi');
     const missing: string[] = [];
+    if (nonSosmed) {
+      if (!form.jenis_konten_id) missing.push('Jenis Konten');
+      if (!form.pic_id) missing.push('PIC');
+      if (!form.tanggal_produksi) missing.push('Tanggal Produksi');
+      if (missing.length > 0) return setError(`Wajib dipilih: ${missing.join(', ')}`);
+      if (form.tanggal_tayang && form.tanggal_produksi > form.tanggal_tayang) return setError('Tanggal Produksi tidak boleh setelah Tanggal Target.');
+      const jk = jenisKontenList.find(j => String(j.id) === form.jenis_konten_id)?.nama ?? '';
+      setLoading(true);
+      const res = await fetch('/api/konten', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...form, kategori, tanggal_tayang: form.tanggal_tayang || null,
+          judul: [jk, form.tanggal_tayang || form.tanggal_produksi].filter(Boolean).join(' · '),
+          ...(lokasi.tipe_lokasi ? lokasi : {}),
+        }),
+      });
+      const data = await res.json();
+      setLoading(false);
+      if (!res.ok) return setError(data.error);
+      router.push(`/konten/${data.id}`);
+      return;
+    }
     if (!form.akun_id) missing.push('Akun');
     if (platformIds.length === 0) missing.push('Platform');
     if (!form.jenis_konten_id) missing.push('Jenis Konten');
@@ -158,7 +186,7 @@ export default function NewKontenPage() {
     const res = await fetch('/api/konten', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, judul: autoJudul, platform_ids: platformIds, target_insight_ids: targetInsightIds, ...lokasi }),
+      body: JSON.stringify({ ...form, kategori, judul: autoJudul, platform_ids: platformIds, target_insight_ids: targetInsightIds, ...lokasi }),
     });
     const data = await res.json();
     setLoading(false);
@@ -180,10 +208,34 @@ export default function NewKontenPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">Informasi Dasar</h2>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Tanggal Tayang (rencana)" required>
-              <input type="date" className={inputCls} value={form.tanggal_tayang} onChange={e => set('tanggal_tayang', e.target.value)} />
+            <Field label="Kategori Konten" required>
+              <SelectWrapper>
+                <select className={selectCls} value={kategori} onChange={e => setKategori(e.target.value as KategoriKonten)}>
+                  <option value="sosmed">Sosmed</option>
+                  <option value="non_sosmed">Non-Sosmed</option>
+                </select>
+              </SelectWrapper>
             </Field>
-            <p className="text-xs text-slate-400 col-span-2 -mt-2">Jam tayang diset Head Digital Marketing. Tanggal produksi diisi Head Multimedia saat plotting.</p>
+            {nonSosmed ? (
+              <>
+                <Field label="Tanggal Produksi" required>
+                  <input type="date" className={inputCls} min={wibDateStr(simNow)} max={form.tanggal_tayang || undefined}
+                    value={form.tanggal_produksi} onChange={e => set('tanggal_produksi', e.target.value)} />
+                </Field>
+                <Field label="Tanggal Target">
+                  <input type="date" className={inputCls} min={form.tanggal_produksi || wibDateStr(simNow)}
+                    value={form.tanggal_tayang} onChange={e => set('tanggal_tayang', e.target.value)} />
+                </Field>
+                <p className="text-xs text-slate-400 col-span-2 -mt-2">Konten Non-Sosmed tidak punya Jam Tayang, SLA, maupun publikasi. Tanggal Target opsional dan tanpa jam.</p>
+              </>
+            ) : (
+              <>
+                <Field label="Tanggal Tayang (rencana)" required>
+                  <input type="date" className={inputCls} min={tanggalTayangMinimal(simNow)} value={form.tanggal_tayang} onChange={e => set('tanggal_tayang', e.target.value)} />
+                </Field>
+                <p className="text-xs text-slate-400 col-span-2 -mt-2">Jam tayang diset Head Digital Marketing. Tanggal produksi diisi Head Multimedia saat plotting.</p>
+              </>
+            )}
           </div>
         </div>
 
@@ -191,22 +243,22 @@ export default function NewKontenPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">Detail Konten</h2>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Akun" required>
+            {!nonSosmed && <Field label="Akun" required>
               <SelectWrapper>
                 <select className={selectCls} value={form.akun_id} onChange={e => set('akun_id', e.target.value)}>
                   <option value="">-- Pilih --</option>
                   {masters['akun']?.map(o => <option key={o.id} value={o.id}>{o.nama}</option>)}
                 </select>
               </SelectWrapper>
-            </Field>
-            <Field label="Platform" required>
+            </Field>}
+            {!nonSosmed && <Field label="Platform" required>
               <MultiSelectDropdown
                 options={platformList}
                 selectedIds={platformIds}
                 onChange={setPlatformIds}
                 placeholder="-- Pilih Platform --"
               />
-            </Field>
+            </Field>}
             <Field label="Jenis Konten" required>
               <SelectWrapper>
                 <select className={selectCls} value={form.jenis_konten_id} onChange={e => handleJenisKontenChange(e.target.value)}>
@@ -215,10 +267,19 @@ export default function NewKontenPage() {
                 </select>
               </SelectWrapper>
             </Field>
-            <Field label="PIC">
-              <p className="w-full border border-dashed border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-slate-50 text-slate-500">
-                Diisi Head Multimedia saat plotting, setelah jam tayang ditetapkan.
-              </p>
+            <Field label="PIC" required={nonSosmed}>
+              {nonSosmed ? (
+                <SelectWrapper>
+                  <select className={selectCls} value={form.pic_id} onChange={e => set('pic_id', e.target.value)}>
+                    <option value="">{form.jenis_konten_id ? '-- Pilih --' : 'Pilih Jenis Konten dulu'}</option>
+                    {(jenisKontenList.find(j => String(j.id) === form.jenis_konten_id)?.pics ?? []).map(p => <option key={p.id} value={p.id}>{p.nama}</option>)}
+                  </select>
+                </SelectWrapper>
+              ) : (
+                <p className="w-full border border-dashed border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-slate-50 text-slate-500">
+                  Diisi Head Multimedia saat plotting, setelah jam tayang ditetapkan.
+                </p>
+              )}
             </Field>
             <Field label="Konten">
               <SelectWrapper>
@@ -230,7 +291,7 @@ export default function NewKontenPage() {
             </Field>
           </div>
 
-          <Field label="Target Insight" required>
+          {!nonSosmed && <Field label="Target Insight" required>
             <div className="flex flex-wrap gap-2 mt-0.5">
               {masters['target-insight']?.map(o => {
                 const checked = targetInsightIds.includes(o.id);
@@ -245,13 +306,13 @@ export default function NewKontenPage() {
                 );
               })}
             </div>
-          </Field>
+          </Field>}
         </div>
 
         {/* Lokasi */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">
-            Lokasi Tayang <span className="text-red-500 normal-case font-bold">*</span>
+            {nonSosmed ? 'Lokasi / Properti (opsional)' : 'Lokasi Tayang'} {!nonSosmed && <span className="text-red-500 normal-case font-bold">*</span>}
           </h2>
           <LokasiPicker value={lokasi} onChange={setLokasi} />
         </div>

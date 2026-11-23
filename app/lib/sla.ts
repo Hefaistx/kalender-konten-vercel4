@@ -433,7 +433,7 @@ export type JamTayangLain = {
   label: string;
   jamTayang: Date | string | null;
   status: string;
-  kategori?: string | null; // belum ada di data; bila nanti ada, 'non_sosmed' diabaikan
+  kategori?: string | null; // 'non_sosmed' diabaikan
 };
 
 /**
@@ -448,5 +448,48 @@ export function cekJarakJamTayang(a: { jamTayang: Date; waktuUnggah: number; lai
       return `Jam tayang bentrok dengan konten ${k.label} (${fmtWib(k.jamTayang)}). Jarak antar jam tayang minimal ${a.waktuUnggah} menit (Waktu Unggah).`;
     }
   }
+  return null;
+}
+
+// ---------- Kategori Konten (Sosmed / Non-Sosmed) ----------
+
+export type KategoriKonten = 'sosmed' | 'non_sosmed';
+
+export const KATEGORI_LABEL: Record<KategoriKonten, string> = { sosmed: 'Sosmed', non_sosmed: 'Non-Sosmed' };
+
+/** Nilai kosong atau tak dikenal dianggap Sosmed (konten lama). */
+export function normKategori(v: unknown): KategoriKonten {
+  return v === 'non_sosmed' ? 'non_sosmed' : 'sosmed';
+}
+
+export function isNonSosmed(v: unknown): boolean {
+  return normKategori(v) === 'non_sosmed';
+}
+
+/** Hanya konten Sosmed yang punya SLA: Jam Tayang, plotting, tahap, countdown, notifikasi, dan aksi tayang. */
+export function punyaSla(kategori: unknown): boolean {
+  return !isNonSosmed(kategori);
+}
+
+/** Status awal saat konten dibuat: Non-Sosmed langsung to_do (tanpa Jam Tayang dan plotting). */
+export function statusAwalKonten(kategori: unknown): string {
+  return isNonSosmed(kategori) ? 'to_do' : 'belum_ada_jam_tayang';
+}
+
+/** Status setelah Manager BDSM menyetujui: Non-Sosmed selesai (done), Sosmed menunggu publikasi. */
+export function statusSetelahApprovalAkhir(kategori: unknown): string {
+  return isNonSosmed(kategori) ? 'done' : 'waiting_publish';
+}
+
+/**
+ * Validasi tanggal Non-Sosmed: Tanggal Produksi wajib, tidak boleh sebelum hari ini (WIB, waktu simulasi),
+ * dan tidak boleh setelah Tanggal Target bila Tanggal Target diisi (sama dengan Tanggal Target boleh).
+ * Mengembalikan pesan, atau null bila valid.
+ */
+export function cekTanggalNonSosmed(a: { tanggalProduksi: string | null | undefined; tanggalTarget?: string | null; now: Date }): string | null {
+  if (!a.tanggalProduksi) return 'Tanggal Produksi wajib diisi untuk konten Non-Sosmed.';
+  const hariIni = wibDateStr(a.now);
+  if (a.tanggalProduksi < hariIni) return `Tanggal Produksi tidak boleh sebelum hari ini (${hariIni}).`;
+  if (a.tanggalTarget && a.tanggalProduksi > a.tanggalTarget) return 'Tanggal Produksi tidak boleh setelah Tanggal Target.';
   return null;
 }

@@ -7,6 +7,11 @@ import {
   cekJamTayangBesok,
   cekJarakJamTayang,
   cekTanggalTayang,
+  cekTanggalNonSosmed,
+  punyaSla,
+  normKategori,
+  statusAwalKonten,
+  statusSetelahApprovalAkhir,
   type JamTayangLain,
   computePlan,
   projectTayang,
@@ -305,5 +310,45 @@ describe('aturan plotting: bentrok jadwal', () => {
     expect(w).toHaveLength(1);
     expect(w[0]).toContain('Konten C');
     expect(approvalBentrokWarnings(t, lain('12:30', '13:00'))).toEqual([]);
+  });
+});
+
+describe('Kategori Konten Non-Sosmed', () => {
+  const now = toWib('2026-12-01', '10:00');
+  it('Tanggal Produksi sama dengan Tanggal Target diizinkan', () => {
+    expect(cekTanggalNonSosmed({ tanggalProduksi: '2026-12-05', tanggalTarget: '2026-12-05', now })).toBeNull();
+  });
+  it('Tanggal Produksi sebelum Tanggal Target diizinkan, hari ini diizinkan', () => {
+    expect(cekTanggalNonSosmed({ tanggalProduksi: '2026-12-01', tanggalTarget: '2026-12-02', now })).toBeNull();
+  });
+  it('Tanggal Produksi setelah Tanggal Target ditolak', () => {
+    expect(cekTanggalNonSosmed({ tanggalProduksi: '2026-12-06', tanggalTarget: '2026-12-05', now })).toContain('Tanggal Target');
+  });
+  it('Tanggal Produksi kemarin ditolak', () => {
+    expect(cekTanggalNonSosmed({ tanggalProduksi: '2026-11-30', tanggalTarget: '2026-12-05', now })).toContain('sebelum hari ini');
+  });
+  it('Tanggal Target opsional', () => {
+    expect(cekTanggalNonSosmed({ tanggalProduksi: '2026-12-09', tanggalTarget: null, now })).toBeNull();
+    expect(cekTanggalNonSosmed({ tanggalProduksi: '2026-12-09', now })).toBeNull();
+  });
+  it('Tanggal Produksi wajib', () => {
+    expect(cekTanggalNonSosmed({ tanggalProduksi: '', now })).toContain('wajib');
+  });
+  it('memakai tanggal WIB: 00:30 WIB sudah hari berikutnya', () => {
+    const lewatTengah = toWib('2026-12-02', '00:30');
+    expect(cekTanggalNonSosmed({ tanggalProduksi: '2026-12-01', now: lewatTengah })).toContain('sebelum hari ini');
+  });
+  it('predikat SLA: hanya Sosmed dan konten lama', () => {
+    expect(punyaSla('non_sosmed')).toBe(false);
+    expect(punyaSla('sosmed')).toBe(true);
+    expect(punyaSla(null)).toBe(true);
+    expect(punyaSla(undefined)).toBe(true);
+    expect(normKategori('aneh')).toBe('sosmed');
+  });
+  it('status awal dan status setelah approval Manager BDSM', () => {
+    expect(statusAwalKonten('non_sosmed')).toBe('to_do');
+    expect(statusAwalKonten('sosmed')).toBe('belum_ada_jam_tayang');
+    expect(statusSetelahApprovalAkhir('non_sosmed')).toBe('done');
+    expect(statusSetelahApprovalAkhir('sosmed')).toBe('waiting_publish');
   });
 });

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
-import { cekTanggalTayang, projectTayang } from '@/lib/sla';
-import { getKontenPics, getTahapRows } from '@/lib/sla-db';
+import { cekTanggalNonSosmed, cekTanggalTayang, isNonSosmed, projectTayang } from '@/lib/sla';
+import { getKonten, getKontenPics, getPicOptions, getTahapRows } from '@/lib/sla-db';
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -119,6 +119,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       referensi_konten, materi, properti_ids = [],
     } = body;
 
+    const existing = await getKonten(id);
+    if (existing && isNonSosmed(existing.kategori)) return await ubahNonSosmed(id, existing, body);
+
     if (!judul?.trim() || !tanggal_tayang) {
       return NextResponse.json({ error: 'Judul dan tanggal tayang wajib diisi' }, { status: 400 });
     }
@@ -176,6 +179,47 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });
   }
+}
+
+// Non-Sosmed: Tanggal Target opsional; PIC dan Tanggal Produksi hanya bisa diubah sebelum Mulai.
+async function ubahNonSosmed(id: string, konten: { workflow_status: string; tanggal_produksi: string | null }, body: Record<string, unknown>) {
+  const { judul, tanggal_tayang, akun_id, jenis_konten_id, tipe_konten_id, catatan, tipe_lokasi, lokasi_kota, referensi_konten, materi, properti_ids = [], pic_id, tanggal_produksi } = body as {
+    judul?: string; tanggal_tayang?: string | null; akun_id?: number; jenis_konten_id?: number; tipe_konten_id?: number; catatan?: string;
+    tipe_lokasi?: string; lokasi_kota?: string; referensi_konten?: string; materi?: string; properti_ids?: number[]; pic_id?: number; tanggal_produksi?: string;
+  };
+  if (!judul?.trim()) return NextResponse.json({ error: 'Judul wajib diisi' }, { status: 400 });
+  if (!jenis_konten_id) return NextResponse.json({ error: 'Jenis Konten wajib dipilih' }, { status: 400 });
+  const target = tanggal_tayang ? String(tanggal_tayang).slice(0, 10) : null;
+  const belumMulai = konten.workflow_status === 'to_do';
+  const produksi = belumMulai ? (tanggal_produksi ? String(tanggal_produksi).slice(0, 10) : null) : konten.tanggal_produksi;
+  // Tanggal Produksi yang sudah ada dan tidak diubah tidak diperiksa terhadap hari ini lagi
+  const produksiBerubah = produksi !== konten.tanggal_produksi;
+  const now = await simNow();
+  const salah = produksiBerubah
+    ? cekTanggalNonSosmed({ tanggalProduksi: produksi, tanggalTarget: target, now })
+    : target && produksi && produksi > target ? 'Tanggal Produksi tidak boleh setelah Tanggal Target.' : null;
+  if (salah) return NextResponse.json({ error: salah }, { status: 400 });
+  if (belumMulai) {
+    if (!pic_id) return NextResponse.json({ error: 'PIC wajib dipilih untuk konten Non-Sosmed' }, { status: 400 });
+    const opsi = await getPicOptions(jenis_konten_id);
+    if (!opsi.some(p => p.id === Number(pic_id))) return NextResponse.json({ error: 'PIC tidak terdaftar untuk Jenis Konten ini' }, { status: 400 });
+  }
+
+  await query(
+    `UPDATE konten SET judul = $1, tanggal_tayang = $2, tanggal_produksi = $3, akun_id = $4, jenis_konten_id = $5, tipe_konten_id = $6,
+       catatan = $7, tipe_lokasi = $8, lokasi_kota = $9, referensi_konten = $10, materi = $11 WHERE id = $12`,
+    [judul.trim(), target, produksi, akun_id || null, jenis_konten_id, tipe_konten_id || null, catatan || null, tipe_lokasi || null,
+      lokasi_kota || null, referensi_konten || null, materi || null, id]
+  );
+  if (belumMulai) {
+    await query(`DELETE FROM konten_pic WHERE konten_id = $1`, [id]);
+    await query(`INSERT INTO konten_pic (konten_id, pic_id) VALUES ($1,$2)`, [id, pic_id]);
+  }
+  await query(`DELETE FROM konten_properti WHERE konten_id = $1`, [id]);
+  for (const pid of properti_ids) {
+    await query(`INSERT INTO konten_properti (konten_id, properti_id) VALUES ($1, $2)`, [id, pid]);
+  }
+  return NextResponse.json({ id: Number(id) });
 }
 
 // Mulai dikerjakan lewat POST /api/konten/[id]/mulai (oleh PIC); to_do dihasilkan oleh plotting.

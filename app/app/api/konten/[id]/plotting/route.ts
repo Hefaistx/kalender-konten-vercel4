@@ -3,7 +3,7 @@ import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
 import { buildPlotting } from '@/lib/plotting';
 import { getKonten, getKontenPics, getPicOptions, getUser, getWaktuTahapan, replacePlan } from '@/lib/sla-db';
-import { wibDateStr, wibHHmm } from '@/lib/sla';
+import { punyaSla, wibDateStr, wibHHmm } from '@/lib/sla';
 
 const BISA_DIPLOT = ['menunggu_plotting', 'to_do'];
 
@@ -72,6 +72,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     const konten = await getKonten(id);
     if (!konten) return NextResponse.json({ error: 'Konten tidak ditemukan' }, { status: 404 });
+    if (!punyaSla(konten.kategori)) return NextResponse.json({ error: 'Konten Non-Sosmed tidak memakai Jam Tayang dan plotting' }, { status: 400 });
     if (!BISA_DIPLOT.includes(konten.workflow_status)) {
       return NextResponse.json(
         {

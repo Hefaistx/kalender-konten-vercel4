@@ -135,7 +135,7 @@ CREATE INDEX master_sla_riwayat_idx ON master_sla_riwayat (kind, record_id, wakt
 CREATE TABLE konten (
   id SERIAL PRIMARY KEY,
   judul VARCHAR(255) NOT NULL,
-  tanggal_tayang DATE NOT NULL,
+  tanggal_tayang DATE, -- Sosmed: tanggal Jam Tayang (wajib di API); Non-Sosmed: Tanggal Target (opsional)
   tanggal_produksi DATE,
   akun_id INT REFERENCES master_akun(id),
   platform_id INT REFERENCES master_platform(id),
@@ -159,6 +159,7 @@ CREATE TABLE konten (
   mulai_at TIMESTAMPTZ,
   current_attempt INT NOT NULL DEFAULT 1,
   kelebihan_tayang_menit INT,
+  kategori VARCHAR(12) NOT NULL DEFAULT 'sosmed' CONSTRAINT konten_kategori_check CHECK (kategori IN ('sosmed', 'non_sosmed')),
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 

@@ -50,6 +50,7 @@ async function loadKonten(): Promise<KontenLoaded[]> {
      FROM konten k
      LEFT JOIN master_jenis_konten j ON j.id = k.jenis_konten_id
      LEFT JOIN master_bobot_task b ON b.id = k.bobot_id
+     WHERE k.kategori <> 'non_sosmed' -- Non-Sosmed tidak punya SLA: keluar dari Monitoring, notifikasi, dan Timeline
      ORDER BY k.id`
   );
   const out: KontenLoaded[] = [];

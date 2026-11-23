@@ -40,6 +40,7 @@ export type KontenSla = {
   mulai_at: Date | null;
   current_attempt: number;
   perlu_plot_ulang: boolean;
+  kategori: string;
 };
 
 export async function getKonten(id: unknown): Promise<KontenSla | null> {
@@ -47,7 +48,7 @@ export async function getKonten(id: unknown): Promise<KontenSla | null> {
   if (!Number.isInteger(n)) return null;
   const rows = await query<KontenSla>(
     `SELECT id, judul, workflow_status, jenis_konten_id, jam_tayang, tanggal_produksi::text AS tanggal_produksi,
-            jam_manager, bobot_id, plotted_at, mulai_at, current_attempt, perlu_plot_ulang
+            jam_manager, bobot_id, plotted_at, mulai_at, current_attempt, perlu_plot_ulang, kategori
      FROM konten WHERE id = $1`,
     [n]
   );

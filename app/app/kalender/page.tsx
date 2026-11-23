@@ -14,6 +14,7 @@ type KontenItem = {
   tanggal_tayang: string;
   tanggal_produksi: string | null;
   workflow_status: string;
+  kategori?: string;
   akun_nama: string | null;
   platform_nama: string | null;
   jenis_konten_nama: string | null;
@@ -140,7 +141,7 @@ function KontenModal({ konten, onClose }: { konten: KontenItem; onClose: () => v
         <div className="px-6 py-4 space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <DetailRow label="Tanggal Produksi" value={localDateStr(konten.tanggal_produksi)} />
-            <DetailRow label="Tanggal Tayang" value={localDateStr(konten.tanggal_tayang)} />
+            <DetailRow label={konten.kategori === 'non_sosmed' ? 'Tanggal Target' : 'Tanggal Tayang'} value={localDateStr(konten.tanggal_tayang)} />
           </div>
           {konten.pic_name && <DetailRow label="PIC" value={formatPicLabel(konten.pic_name)} />}
           <div className="grid grid-cols-2 gap-4">
@@ -454,6 +455,7 @@ export default function KalenderPage() {
                       onClick={() => setSelected(k)}
                       className="text-left w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 hover:border-blue-300 hover:shadow-sm transition-all group"
                     >
+                      {k.kategori === 'non_sosmed' && <p className="text-xs font-semibold text-violet-700 leading-snug">Non-Sosmed</p>}
                       {k.akun_nama && <p className="text-xs font-semibold text-slate-800 leading-snug truncate group-hover:text-blue-700">{k.akun_nama}</p>}
                       {k.jenis_konten_nama && <p className="text-xs text-slate-500 truncate">{k.jenis_konten_nama}</p>}
                       {k.platform_nama && <p className="text-xs text-slate-400 truncate">{buildPlatformStr(k.platform_nama, k.tipe_lokasi)}</p>}

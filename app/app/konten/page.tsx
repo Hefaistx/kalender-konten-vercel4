@@ -16,6 +16,7 @@ type Konten = {
   tanggal_tayang: string;
   tanggal_produksi: string | null;
   plotted_at: string | null;
+  kategori?: string;
   bobot: string | null;
   produksi_durasi_menit: number | null;
   produksi_rencana: { rencana_mulai: string | null; rencana_selesai: string | null } | null;
@@ -1171,7 +1172,7 @@ export default function KontenPage() {
                     : '-'}
                 </td>
                 <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
-                  {k.plotted_at && k.tanggal_produksi ? formatDateDMY(k.tanggal_produksi) : '-'}
+                  {(k.plotted_at || k.kategori === 'non_sosmed') && k.tanggal_produksi ? formatDateDMY(k.tanggal_produksi) : '-'}
                   {k.plotted_at && k.produksi_rencana?.rencana_mulai && k.produksi_rencana.rencana_selesai && (
                     <span className="block text-xs font-semibold text-blue-600">{fmtJam(k.produksi_rencana.rencana_mulai)}–{fmtJam(k.produksi_rencana.rencana_selesai)} WIB</span>
                   )}
@@ -1224,7 +1225,7 @@ export default function KontenPage() {
                         </svg>
                       </button>
                     )}
-                    {role === 'head_dm' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(k.workflow_status) && (
+                    {role === 'head_dm' && k.kategori !== 'non_sosmed' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(k.workflow_status) && (
                       <Link
                         href={`/konten/${k.id}/jam-tayang`}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-700 hover:bg-cyan-50 transition-colors"
@@ -1236,7 +1237,7 @@ export default function KontenPage() {
                         </svg>
                       </Link>
                     )}
-                    {role === 'head_multimedia' && ['menunggu_plotting', 'to_do'].includes(k.workflow_status) && (
+                    {role === 'head_multimedia' && k.kategori !== 'non_sosmed' && ['menunggu_plotting', 'to_do'].includes(k.workflow_status) && (
                       <Link
                         href={`/konten/${k.id}/plotting`}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-700 hover:bg-indigo-50 transition-colors"

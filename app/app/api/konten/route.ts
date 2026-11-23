@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
-import { cekTanggalTayang } from '@/lib/sla';
+import { cekTanggalNonSosmed, cekTanggalTayang, isNonSosmed, statusAwalKonten } from '@/lib/sla';
+import { getPicOptions } from '@/lib/sla-db';
 
 export async function GET() {
   try {
@@ -64,7 +65,10 @@ export async function POST(req: NextRequest) {
       target_insight_ids,
       tipe_lokasi, lokasi_kota, properti_ids,
       catatan, referensi_konten, materi,
+      kategori,
     } = body;
+
+    if (isNonSosmed(kategori)) return await buatNonSosmed(body);
 
     if (!judul?.trim() || !tanggal_tayang) {
       return NextResponse.json({ error: 'Judul dan tanggal tayang wajib diisi' }, { status: 400 });
@@ -120,4 +124,44 @@ export async function POST(req: NextRequest) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });
   }
+}
+
+// Non-Sosmed: PIC dan Tanggal Produksi dipilih saat input, Tanggal Target opsional (kolom tanggal_tayang), tanpa Jam Tayang,
+// plotting, tahap SLA, dan platform. Langsung to_do.
+async function buatNonSosmed(body: Record<string, unknown>) {
+  const { judul, tanggal_tayang, jenis_konten_id, tipe_konten_id, akun_id, tipe_lokasi, lokasi_kota, properti_ids, catatan, referensi_konten, materi, pic_id, tanggal_produksi } = body as {
+    judul?: string; tanggal_tayang?: string | null; jenis_konten_id?: number; tipe_konten_id?: number; akun_id?: number;
+    tipe_lokasi?: string; lokasi_kota?: string; properti_ids?: number[]; catatan?: string; referensi_konten?: string; materi?: string;
+    pic_id?: number; tanggal_produksi?: string;
+  };
+  if (!judul?.trim()) return NextResponse.json({ error: 'Judul wajib diisi' }, { status: 400 });
+  if (!jenis_konten_id) return NextResponse.json({ error: 'Jenis Konten wajib dipilih' }, { status: 400 });
+  if (!pic_id) return NextResponse.json({ error: 'PIC wajib dipilih untuk konten Non-Sosmed' }, { status: 400 });
+  const target = tanggal_tayang ? String(tanggal_tayang).slice(0, 10) : null;
+  const salahTanggal = cekTanggalNonSosmed({ tanggalProduksi: tanggal_produksi ? String(tanggal_produksi).slice(0, 10) : null, tanggalTarget: target, now: await simNow() });
+  if (salahTanggal) return NextResponse.json({ error: salahTanggal }, { status: 400 });
+  const picOptions = await getPicOptions(jenis_konten_id);
+  if (!picOptions.some(p => p.id === Number(pic_id))) {
+    return NextResponse.json({ error: 'PIC tidak terdaftar untuk Jenis Konten ini' }, { status: 400 });
+  }
+
+  const rows = await query(
+    `INSERT INTO konten
+       (judul, tanggal_tayang, tanggal_produksi, kategori, akun_id, jenis_konten_id, tipe_konten_id,
+        tipe_lokasi, lokasi_kota, catatan, referensi_konten, materi, workflow_status)
+     VALUES ($1,$2,$3,'non_sosmed',$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [
+      judul.trim(), target, String(tanggal_produksi).slice(0, 10), akun_id || null, jenis_konten_id, tipe_konten_id || null,
+      tipe_lokasi || null, lokasi_kota || null, catatan || null, referensi_konten || null, materi || null,
+      statusAwalKonten('non_sosmed'),
+    ]
+  );
+  const konten = rows[0] as { id: number };
+  await query(`INSERT INTO konten_pic (konten_id, pic_id) VALUES ($1,$2)`, [konten.id, pic_id]);
+  if (Array.isArray(properti_ids)) {
+    for (const pid of properti_ids) {
+      await query(`INSERT INTO konten_properti (konten_id, properti_id) VALUES ($1,$2)`, [konten.id, pid]);
+    }
+  }
+  return NextResponse.json(konten, { status: 201 });
 }

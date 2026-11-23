@@ -194,3 +194,12 @@ INSERT INTO master_waktu_notifikasi (jenis, menit_sebelum, aktif, updated_by) VA
   ('approval',  5, TRUE, 'Sistem'),
   ('unggah',    5, TRUE, 'Sistem')
 ON CONFLICT (jenis) DO NOTHING;
+
+-- Kategori Konten (Sosmed / Non-Sosmed). Tanggal Target Non-Sosmed memakai kolom tanggal_tayang dan opsional, jadi boleh kosong.
+ALTER TABLE konten ADD COLUMN IF NOT EXISTS kategori VARCHAR(12) NOT NULL DEFAULT 'sosmed';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'konten_kategori_check') THEN
+    ALTER TABLE konten ADD CONSTRAINT konten_kategori_check CHECK (kategori IN ('sosmed', 'non_sosmed'));
+  END IF;
+END $$;
+ALTER TABLE konten ALTER COLUMN tanggal_tayang DROP NOT NULL;

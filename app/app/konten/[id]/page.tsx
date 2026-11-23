@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
-import { fmtJam, fmtWib, fmtDurasi, peringatanMulaiAwal, TAHAP_LABEL } from '@/lib/sla';
+import { fmtJam, fmtWib, fmtDurasi, isNonSosmed, KATEGORI_LABEL, normKategori, peringatanMulaiAwal, TAHAP_LABEL } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
 import { useSimNow } from '@/lib/use-sim-now';
 import { formatPicLabel, formatUserLabel, formatKontenKode, USER_ROLES, isPicOf, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
@@ -32,7 +32,7 @@ type ProjectionData = {
 type KontenPlatform = { id: number; nama: string; link_upload: string | null };
 type Konten = {
   id: number; judul: string; tanggal_tayang: string; tanggal_produksi: string;
-  workflow_status: string; created_at: string;
+  workflow_status: string; created_at: string; kategori?: string;
   pic_name: string; akun_nama: string; platform_nama: string; jenis_konten_nama: string;
   tipe_konten_nama: string;
   target_insights: TargetInsight[];
@@ -481,6 +481,7 @@ export default function KontenDetailPage() {
   );
 
   const status = konten.workflow_status;
+  const nonSosmed = isNonSosmed(konten.kategori);
   const currentStage = STAGE_BY_ROLE[role];
   const isPendingApprovalForRole = !!currentStage && status === currentStage.pending;
   const isOwnerPic = isPicOf(userId, konten.pic_name);
@@ -572,7 +573,7 @@ export default function KontenDetailPage() {
             </p>
           </div>
           <div className="flex gap-2 shrink-0 flex-wrap justify-end">
-            {role === 'head_dm' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(status) && (
+            {!nonSosmed && role === 'head_dm' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(status) && (
               <button
                 onClick={() => router.push(`/konten/${id}/jam-tayang`)}
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 transition-colors cursor-pointer"
@@ -580,7 +581,7 @@ export default function KontenDetailPage() {
                 {konten.jam_tayang ? 'Ubah Jam Tayang' : 'Set Jam Tayang'}
               </button>
             )}
-            {role === 'head_multimedia' && ['menunggu_plotting', 'to_do'].includes(status) && (
+            {!nonSosmed && role === 'head_multimedia' && ['menunggu_plotting', 'to_do'].includes(status) && (
               <button
                 onClick={() => router.push(`/konten/${id}/plotting`)}
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors cursor-pointer"
@@ -632,8 +633,8 @@ export default function KontenDetailPage() {
           icon={<svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" /></svg>}
         />
         <SummaryCard
-          label="Tanggal & Jam Tayang"
-          value={konten.jam_tayang ? `${formatDateDMY(konten.tanggal_tayang)} ${fmtJam(konten.jam_tayang)}` : `${formatDateDMY(konten.tanggal_tayang)} (jam belum diset)`}
+          label={nonSosmed ? 'Tanggal Target' : 'Tanggal & Jam Tayang'}
+          value={nonSosmed ? formatDateDMY(konten.tanggal_tayang) : konten.jam_tayang ? `${formatDateDMY(konten.tanggal_tayang)} ${fmtJam(konten.jam_tayang)}` : `${formatDateDMY(konten.tanggal_tayang)} (jam belum diset)`}
           iconBg="bg-blue-50" iconColor="text-blue-500"
           icon={<svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>}
         />
@@ -657,10 +658,17 @@ export default function KontenDetailPage() {
           <Section title="Informasi Dasar" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>}>
             <div className="grid grid-cols-2 gap-x-8 gap-y-4">
               <Detail label="Tanggal Produksi" value={formatDateDMY(konten.tanggal_produksi)} />
-              <Detail label="Tanggal Tayang" value={formatDateDMY(konten.tanggal_tayang)} />
-              <Detail label="Jam Tayang (WIB)" value={konten.jam_tayang ? fmtJam(konten.jam_tayang) : null} />
-              <Detail label="Bobot Task" value={konten.bobot ? `${konten.bobot.bobot === 'major' ? 'Major' : 'Minor'} (${fmtDurasi(konten.bobot.durasi_menit)})` : null} />
-              <Detail label="Jam Approval Manager" value={konten.jam_manager ? fmtJam(konten.jam_manager) : null} />
+              <Detail label="Kategori Konten" value={KATEGORI_LABEL[normKategori(konten.kategori)]} />
+              {nonSosmed ? (
+                <Detail label="Tanggal Target" value={formatDateDMY(konten.tanggal_tayang)} />
+              ) : (
+                <>
+                  <Detail label="Tanggal Tayang" value={formatDateDMY(konten.tanggal_tayang)} />
+                  <Detail label="Jam Tayang (WIB)" value={konten.jam_tayang ? fmtJam(konten.jam_tayang) : null} />
+                  <Detail label="Bobot Task" value={konten.bobot ? `${konten.bobot.bobot === 'major' ? 'Major' : 'Minor'} (${fmtDurasi(konten.bobot.durasi_menit)})` : null} />
+                  <Detail label="Jam Approval Manager" value={konten.jam_manager ? fmtJam(konten.jam_manager) : null} />
+                </>
+              )}
               <Detail label="Akun" value={konten.akun_nama} />
               <Detail label="Jenis Konten" value={konten.jenis_konten_nama} />
               <Detail label="Konten" value={konten.tipe_konten_nama} />
@@ -962,9 +970,9 @@ export default function KontenDetailPage() {
             </div>
           </Section>
 
-          <Section title="Service Level" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>}>
+          {!nonSosmed && <Section title="Service Level" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>}>
             <SlaPanel konten={konten} />
-          </Section>
+          </Section>}
 
           <Section title="Ringkasan Approval per Tahap" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>}>
             <div className="overflow-hidden rounded-lg border border-slate-200">

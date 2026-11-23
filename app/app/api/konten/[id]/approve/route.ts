@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
-import { TAHAP_BY_STATUS, addMinutes } from '@/lib/sla';
+import { TAHAP_BY_STATUS, addMinutes, statusSetelahApprovalAkhir } from '@/lib/sla';
 import { aktifRow, closeTahap, getKonten, getTahapRows, makeAvailable, nextApproval } from '@/lib/sla-db';
 
 const STAGES: Record<string, { role: string; tahap: number; pendingStatus: string; rejectedStatus: string; nextOnApprove: string }> = {
@@ -63,7 +63,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const submissionId = lastSubmission.length ? lastSubmission[0].id : null;
 
     const now = await simNow();
-    const newStatus = action === 'approve' ? stage.nextOnApprove : stage.rejectedStatus;
+    const nextOnApprove = stage.role === 'manager_smbd' ? statusSetelahApprovalAkhir(konten.kategori) : stage.nextOnApprove;
+    const newStatus = action === 'approve' ? nextOnApprove : stage.rejectedStatus;
 
     await query(
       `INSERT INTO konten_approvals (konten_id, approver_user_id, submission_id, tahap, tipe, action, alasan, foto_revisi, created_at)

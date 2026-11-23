@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
-import { addMinutes, cekJamTayangBesok, cekJarakJamTayang, computePlan, toWib, wibDateStr, wibHHmm } from '@/lib/sla';
+import { addMinutes, cekJamTayangBesok, punyaSla, cekJarakJamTayang, computePlan, toWib, wibDateStr, wibHHmm } from '@/lib/sla';
 import { findCollisions, getJamTayangLain, getKonten, getKontenPics, getTahapRows, getUser, getWaktuTahapan } from '@/lib/sla-db';
 
 // Selama produksi belum dimulai, jam tayang boleh diset atau diubah.
@@ -21,6 +21,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     const konten = await getKonten(id);
     if (!konten) return NextResponse.json({ error: 'Konten tidak ditemukan' }, { status: 404 });
+    if (!punyaSla(konten.kategori)) return NextResponse.json({ error: 'Konten Non-Sosmed tidak memakai Jam Tayang dan plotting' }, { status: 400 });
     if (!BISA_DISET.includes(konten.workflow_status)) {
       return NextResponse.json({ error: 'Produksi sudah dimulai, jam tayang tidak bisa diubah' }, { status: 400 });
     }
