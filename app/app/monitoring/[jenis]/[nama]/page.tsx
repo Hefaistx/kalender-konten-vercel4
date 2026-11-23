@@ -18,7 +18,7 @@ type Row = {
 };
 type Resp = {
   jenis: DetailJenis; nama: string; now: string; bulan: number | null; tahun: number | null;
-  ringkasan: { selesai: number; tepat_waktu: number; terlambat: number; ditolak: number; lebih_awal: number; menunggu: number };
+  ringkasan: { selesai: number; tepat_waktu: number; terlambat: number; ditolak: number; lebih_awal: number; menunggu: number; jumlah_pause: number; menit_pause: number };
   rows: Row[];
 };
 
@@ -86,7 +86,7 @@ export default function MonitoringDetailPage({ params }: { params: Promise<{ jen
     ? [['Keputusan', r.selesai, 'text-slate-800'], ['On-time', r.tepat_waktu, 'text-emerald-600'], ['Over', r.terlambat, 'text-red-600'], ['Lebih Awal', r.lebih_awal, 'text-slate-800'], ['Ditolak', r.ditolak, 'text-slate-800']]
     : jenis === 'publish'
       ? [['Total Upload', r.selesai, 'text-slate-800'], ['On-time', r.tepat_waktu, 'text-emerald-600'], ['Over', r.terlambat, 'text-red-600'], ['Lebih Awal', r.lebih_awal, 'text-slate-800']]
-      : [['Pekerjaan Selesai', r.selesai, 'text-slate-800'], ['On-time', r.tepat_waktu, 'text-emerald-600'], ['Over', r.terlambat, 'text-red-600'], ['Sedang Berjalan', r.menunggu, 'text-blue-600']];
+      : [['Pekerjaan Selesai', r.selesai, 'text-slate-800'], ['On-time', r.tepat_waktu, 'text-emerald-600'], ['Over', r.terlambat, 'text-red-600'], ['Sedang Berjalan', r.menunggu, 'text-blue-600'], ['Jumlah Pause', r.jumlah_pause, 'text-slate-800'], ['Total Menit Pause', r.menit_pause, 'text-slate-800']];
 
   const head = jenis === 'produksi'
     ? ['#', 'Kode Konten', 'Pekerjaan', 'Bobot', 'Aktual', 'Durasi', 'Batas', 'Hasil']
@@ -102,7 +102,7 @@ export default function MonitoringDetailPage({ params }: { params: Promise<{ jen
         <p className="text-sm text-slate-400 mt-0.5">Periode {periode}, dihitung dari tanggal tayang. Rincian di balik angka pada tab {JUDUL[jenis]}. Waktu simulasi {fmtWib(simMs !== null ? new Date(simMs).toISOString() : data.now)}.</p>
       </div>
 
-      <div className={`grid grid-cols-2 gap-4 ${kartu.length === 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
+      <div className={`grid grid-cols-2 gap-4 ${kartu.length === 6 ? 'lg:grid-cols-6' : kartu.length === 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
         {kartu.map(([l, v, c]) => (
           <div key={l} className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
             <p className="text-xs text-slate-400 mb-1">{l}</p>

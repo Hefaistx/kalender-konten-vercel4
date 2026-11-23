@@ -126,6 +126,16 @@ export function ringkasPause(segmen: SegmenCatat[], now?: Date) {
   return { perKonten, perPic };
 }
 
+/**
+ * Jumlah Pause dan total menit jeda satu PIC (user id). Segmen hanya ada untuk Pause yang disetujui, jadi
+ * permintaan ditolak atau dibatalkan tidak ikut. `kontenIds` membatasi ke konten tertentu (mis. periode Monitoring).
+ * Segmen yang masih berjalan dihitung sampai `now`.
+ */
+export function pausePerPic(segmen: SegmenCatat[], picUserId: number, kontenIds?: Set<number>, now?: Date): JumlahMenit {
+  const mine = segmen.filter(s => s.picUserId === picUserId && (!kontenIds || kontenIds.has(s.kontenId)));
+  return ringkasPause(mine, now).perPic[picUserId] ?? { jumlah: 0, menit: 0 };
+}
+
 // ---------- notifikasi ----------
 
 export type PauseNotif = { id: string; level: 'info' | 'warning' | 'danger'; title: string; detail: string; konten_id: number };

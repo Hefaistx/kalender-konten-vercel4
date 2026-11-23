@@ -19,7 +19,7 @@ type KontenMon = {
   kelebihan_tayang_menit: number | null; estimasi_kelebihan_menit: number | null; status_tayang: Tayang; tahap_over: TahapOver[];
 };
 type TerlambatItem = { konten_id: number; judul: string; jenis_konten_nama: string | null; tanggal_tayang: string; tahap: string; label: string; attempt: number; over_menit: number; berjalan: false };
-type PicSum = { nama: string; peran: string; total_task: number; on_progress: number; tepat_waktu: number; over: number; bobot_minor: number; bobot_major: number; jumlah_revisi: number; revisi_minor: number; revisi_major: number; terlambat: TerlambatItem[] };
+type PicSum = { nama: string; peran: string; total_task: number; on_progress: number; tepat_waktu: number; over: number; bobot_minor: number; bobot_major: number; jumlah_revisi: number; revisi_minor: number; revisi_major: number; jumlah_pause: number; menit_pause: number; terlambat: TerlambatItem[] };
 type ApproverSum = { nama: string; peran: string; keputusan: number; on_time: number; over: number; approve: number; reject: number; lebih_awal: number; revisi_minor: number; revisi_major: number; revisi_lain: number; terlambat: TerlambatItem[] };
 type UploaderSum = { nama: string; total: number; on_time: number; over: number; lebih_awal: number; terlambat: TerlambatItem[] };
 type Data = { now: string; bulan: number | null; tahun: number | null; konten: KontenMon[]; per_pic: PicSum[]; per_approver: ApproverSum[]; per_uploader: UploaderSum[] };
@@ -169,9 +169,9 @@ export default function MonitoringPage() {
           k.revisi_minor, k.revisi_major, kelebihan(k), CHIP[k.status_tayang].label, k.tahap_over.map(overText).join('; ') || '-']),
       },
       pic: {
-        head: ['PIC', 'Total Task', 'On-progress', 'On-time', 'Over', 'Bobot Task Minor', 'Bobot Task Major', 'Revisi Minor', 'Revisi Major'],
+        head: ['PIC', 'Total Task', 'On-progress', 'On-time', 'Over', 'Bobot Task Minor', 'Bobot Task Major', 'Revisi Minor', 'Revisi Major', 'Jumlah Pause', 'Total Menit Pause'],
         rows: picRows.map(p => [formatPicLabel(p.nama), p.total_task, p.on_progress, p.tepat_waktu, p.over, p.bobot_minor, p.bobot_major,
-          p.revisi_minor, p.revisi_major]),
+          p.revisi_minor, p.revisi_major, p.jumlah_pause, p.menit_pause]),
       },
       approver: {
         head: ['Approver', 'Peran', 'Keputusan', 'On-time', 'Over', 'Lebih Awal', 'Ditolak'],
@@ -336,8 +336,8 @@ export default function MonitoringPage() {
 
       {tab === 'pic' && (
         <Table
-          head={['PIC', 'Total Task', 'On-progress', 'On-time', 'Over', ['Bobot Task', ['Minor', 'Major']], ['Revisi', ['Minor', 'Major']], 'Aksi']}
-          cols={10}
+          head={['PIC', 'Total Task', 'On-progress', 'On-time', 'Over', ['Bobot Task', ['Minor', 'Major']], ['Revisi', ['Minor', 'Major']], 'Jumlah Pause', 'Total Menit Pause', 'Aksi']}
+          cols={12}
           empty={picRows.length === 0 ? 'Belum ada data pada periode ini.' : null}
         >
           {picRows.map(p => (
@@ -351,6 +351,8 @@ export default function MonitoringPage() {
               <td className={`px-3 py-3 text-center ${p.bobot_major > 0 ? 'text-slate-800 font-semibold' : 'text-slate-400'}`}>{p.bobot_major}</td>
               <td className={`px-3 py-3 text-center ${p.revisi_minor > 0 ? 'text-amber-600 font-semibold' : 'text-slate-400'}`}>{p.revisi_minor}</td>
               <td className={`px-3 py-3 text-center ${p.revisi_major > 0 ? 'text-red-600 font-semibold' : 'text-slate-400'}`}>{p.revisi_major}</td>
+              <td className="px-3 py-3 text-center">{p.jumlah_pause}</td>
+              <td className="px-3 py-3 text-center">{p.menit_pause}</td>
               <td className="px-3 py-3 text-center"><AksiDetail jenis="produksi" nama={p.nama} filter={applied} tab="pic" /></td>
             </tr>
           ))}
