@@ -138,6 +138,10 @@ INSERT INTO master_waktu_tahapan (tahapan, durasi_menit, updated_by) VALUES
   ('head_dm',         15, 'Sistem'),
   ('manager_smbd',    15, 'Sistem'),
   ('unggah',          15, 'Sistem');
+INSERT INTO master_waktu_notifikasi (jenis, menit_sebelum, aktif, updated_by) VALUES
+  ('produksi', 15, TRUE, 'Sistem'),
+  ('approval',  5, TRUE, 'Sistem'),
+  ('unggah',    5, TRUE, 'Sistem');
 
 INSERT INTO master_bobot_task (bobot, jenis_konten_id, durasi_menit, created_by, updated_by)
 SELECT b.bobot, j.id, b.durasi, 'Sistem', 'Sistem'

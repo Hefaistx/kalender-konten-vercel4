@@ -1,4 +1,5 @@
 import { query } from '@/lib/db';
+import { DEFAULT_NOTIF_CONFIG, JENIS_NOTIFIKASI, JenisNotifikasi, NotifConfig, reminderDue } from '@/lib/notif-config';
 import {
   APPROVAL_TAHAP,
   toWib,
@@ -429,7 +430,22 @@ export type Notif = {
 
 const ORDER = { danger: 0, warning: 1, info: 2 } as const;
 
-export async function buildNotifications(userId: number, now: Date): Promise<Notif[]> {
+/** Baca Master Waktu Notifikasi; bila tabel belum dimigrasi, pakai nilai bawaan PRD. */
+export async function loadNotifConfig(): Promise<NotifConfig> {
+  const cfg: NotifConfig = { ...DEFAULT_NOTIF_CONFIG };
+  try {
+    const rows = await query<{ jenis: string; menit_sebelum: number; aktif: boolean }>(`SELECT jenis, menit_sebelum, aktif FROM master_waktu_notifikasi`);
+    for (const r of rows) {
+      if ((JENIS_NOTIFIKASI as string[]).includes(r.jenis)) cfg[r.jenis as JenisNotifikasi] = { menit: r.menit_sebelum, aktif: r.aktif };
+    }
+  } catch (err) {
+    if (!/master_waktu_notifikasi.*does not exist/i.test(err instanceof Error ? err.message : String(err))) throw err;
+  }
+  return cfg;
+}
+
+export async function buildNotifications(userId: number, now: Date, config?: NotifConfig): Promise<Notif[]> {
+  const notifConfig = config ?? (await loadNotifConfig());
   const users = await query<{ id: number; name: string; role: string }>(`SELECT id, name, role FROM users WHERE id = $1`, [userId]);
   if (!users.length) return [];
   const { name, role } = users[0];
@@ -451,7 +467,7 @@ export async function buildNotifications(userId: number, now: Date): Promise<Not
       }
       if ((status === 'to_do' || status === 'on_progress') && aktif?.tahap === 'produksi' && rem !== null) {
         if (rem <= 0) push({ id: `${k.id}-prod-late`, level: 'danger', konten_id: k.id, title: `Over ${fmtDurasi(-rem)}: ${k.judul}`, detail: `Batas produksi ${fmtJam(aktif.batas_at)} sudah lewat.` });
-        else if (rem <= 15) push({ id: `${k.id}-prod-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: `Batas produksi ${fmtJam(aktif.batas_at)}.` });
+        else if (reminderDue(notifConfig, 'produksi', rem)) push({ id: `${k.id}-prod-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: `Batas produksi ${fmtJam(aktif.batas_at)}.` });
       }
       if (status.startsWith('rejected_') && aktif?.tahap === 'revisi' && rem !== null) {
         push({ id: `${k.id}-revisi`, level: rem <= 0 ? 'danger' : 'warning', konten_id: k.id,
@@ -471,7 +487,7 @@ export async function buildNotifications(userId: number, now: Date): Promise<Not
           title: attempt > 1 ? `Konten revisi masuk: ${k.judul}` : `Konten masuk untuk approval: ${k.judul}`,
           detail: `Batas approval ${fmtJam(aktif.batas_at)}.` });
         if (rem <= 0) push({ id: `${k.id}-appr-late`, level: 'danger', konten_id: k.id, title: `Approval Over ${fmtDurasi(-rem)}: ${k.judul}`, detail: `Batas ${fmtJam(aktif.batas_at)} sudah lewat.` });
-        else if (rem <= 5) push({ id: `${k.id}-appr-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: `Batas approval ${fmtJam(aktif.batas_at)}.` });
+        else if (reminderDue(notifConfig, 'approval', rem)) push({ id: `${k.id}-appr-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: `Batas approval ${fmtJam(aktif.batas_at)}.` });
       }
       if (proj?.melewatiJamTayang) {
         push({ id: `${k.id}-estimasi`, level: 'warning', konten_id: k.id, title: `Estimasi tayang melewati jam tayang: ${k.judul}`,
@@ -508,7 +524,7 @@ export async function buildNotifications(userId: number, now: Date): Promise<Not
         push({ id: `${k.id}-publish`, level: rem <= 0 ? 'danger' : 'info', konten_id: k.id,
           title: rem <= 0 ? `Upload Over ${fmtDurasi(-rem)}: ${k.judul}` : `Jadwal upload dibuka: ${k.judul}`,
           detail: `Jam tayang ${fmtJam(k.jam_tayang)}; upload paling lambat ${fmtJam(aktif.batas_at)}.` });
-        if (rem > 0 && rem <= 15) {
+        if (reminderDue(notifConfig, 'unggah', rem)) {
           push({ id: `${k.id}-publish-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: 'Segera unggah link publikasi.' });
         }
       }

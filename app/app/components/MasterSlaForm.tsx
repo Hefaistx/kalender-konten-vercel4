@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { BOBOT_LABEL, KATEGORI_TAHAPAN, MASTER_INFO, MasterKind, MasterRow, TAHAPAN_LABEL } from '@/lib/sla-master-config';
+import { BOBOT_LABEL, KATEGORI_TAHAPAN, MASTER_INFO, MasterKind, MasterRow, TAHAPAN_LABEL, rowTitle } from '@/lib/sla-master-config';
 import { APPROVAL_ROLES, USER_ROLES } from '@/lib/pic-utils';
 
 const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-shadow';
@@ -20,6 +20,9 @@ export default function MasterSlaForm({ kind, id }: { kind: MasterKind; id?: str
   const [tingkat, setTingkat] = useState('');
   const [jenisId, setJenisId] = useState('');
   const [durasi, setDurasi] = useState('');
+  const [menitSebelum, setMenitSebelum] = useState('');
+  const [aktif, setAktif] = useState(true);
+  const [jenisNotif, setJenisNotif] = useState('');
   const [role, setRole] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -40,6 +43,9 @@ export default function MasterSlaForm({ kind, id }: { kind: MasterKind; id?: str
           setTingkat(row.tingkat ?? '');
           setJenisId(row.jenis_konten_id ? String(row.jenis_konten_id) : '');
           setDurasi(String(row.durasi_menit));
+          setMenitSebelum(row.menit_sebelum ? String(row.menit_sebelum) : '');
+          setAktif(row.aktif ?? true);
+          setJenisNotif(row.jenis ?? '');
           setLoaded(true);
         });
     }
@@ -56,6 +62,7 @@ export default function MasterSlaForm({ kind, id }: { kind: MasterKind; id?: str
       body: JSON.stringify({
         user_id: localStorage.getItem('active_user_id'),
         tahapan, bobot, tingkat, jenis_konten_id: jenisId ? Number(jenisId) : undefined, durasi_menit: Number(durasi),
+        menit_sebelum: menitSebelum, aktif,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -99,7 +106,24 @@ export default function MasterSlaForm({ kind, id }: { kind: MasterKind; id?: str
           </div>
         )}
 
-        {kind !== 'waktu-tahapan' && (
+        {kind === 'waktu-notifikasi' && (
+          <>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">Pengingat</label>
+              <input className={inputCls} value={rowTitle(kind, { id: 0, durasi_menit: 0, jenis: jenisNotif })} disabled />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">Menit sebelum batas <span className="text-red-500">*</span></label>
+              <input type="number" min={1} step={1} className={inputCls} value={menitSebelum} onChange={e => setMenitSebelum(e.target.value)} />
+            </div>
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={aktif} onChange={e => setAktif(e.target.checked)} className="w-4 h-4 accent-blue-600" />
+              Pengingat aktif
+            </label>
+          </>
+        )}
+
+        {kind !== 'waktu-tahapan' && kind !== 'waktu-notifikasi' && (
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1.5">Jenis konten <span className="text-red-500">*</span></label>
             <select className={inputCls} value={jenisId} onChange={e => setJenisId(e.target.value)}>
@@ -129,12 +153,12 @@ export default function MasterSlaForm({ kind, id }: { kind: MasterKind; id?: str
           </div>
         )}
 
-        <div>
+        {kind !== 'waktu-notifikasi' && <div>
           <label className="block text-sm font-medium text-slate-700 mb-1.5">
             {kind === 'bobot-task' ? 'Durasi produksi (menit)' : kind === 'durasi-revisi' ? 'Durasi revisi (menit)' : 'Durasi maksimal (menit)'} <span className="text-red-500">*</span>
           </label>
           <input type="number" min={1} step={1} className={inputCls} value={durasi} onChange={e => setDurasi(e.target.value)} />
-        </div>
+        </div>}
 
         {error && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
         <div className="flex gap-2 justify-end">

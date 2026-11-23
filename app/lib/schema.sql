@@ -3,6 +3,7 @@ DROP TABLE IF EXISTS konten_pic CASCADE;
 DROP TABLE IF EXISTS master_durasi_revisi CASCADE;
 DROP TABLE IF EXISTS master_bobot_task CASCADE;
 DROP TABLE IF EXISTS master_waktu_tahapan CASCADE;
+DROP TABLE IF EXISTS master_waktu_notifikasi CASCADE;
 DROP TABLE IF EXISTS sim_clock CASCADE;
 DROP TABLE IF EXISTS konten_platform CASCADE;
 DROP TABLE IF EXISTS konten_target_insights CASCADE;
@@ -109,6 +110,15 @@ CREATE TABLE master_durasi_revisi (
   updated_by      VARCHAR(100),
   updated_at      TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE (tingkat, jenis_konten_id)
+);
+
+CREATE TABLE master_waktu_notifikasi (
+  id            SERIAL PRIMARY KEY,
+  jenis         VARCHAR(20) NOT NULL UNIQUE CHECK (jenis IN ('produksi', 'approval', 'unggah')),
+  menit_sebelum INT NOT NULL CHECK (menit_sebelum > 0),
+  aktif         BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_by    VARCHAR(100),
+  updated_at    TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE master_sla_riwayat (

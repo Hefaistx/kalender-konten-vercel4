@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authorizeMaster, deleteMaster, getMaster, isMasterKind, saveMaster } from '@/lib/sla-master';
+import { authorizeMaster, deleteMaster, getMaster, isEditOnly, isMasterKind, saveMaster } from '@/lib/sla-master';
 
 type Ctx = { params: Promise<{ kind: string; id: string }> };
 
@@ -36,6 +36,7 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
   try {
     const { kind, id } = await params;
     if (!isMasterKind(kind) || !Number.isInteger(Number(id))) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (isEditOnly(kind)) return NextResponse.json({ error: 'Pengingat bersifat tetap dan tidak bisa dihapus' }, { status: 405 });
     const userId = new URL(req.url).searchParams.get('user_id');
     const auth = await authorizeMaster(userId);
     if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });

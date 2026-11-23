@@ -67,12 +67,15 @@ export default function MasterSlaDetailPage() {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 grid grid-cols-2 gap-x-8 gap-y-4">
         {kind === 'waktu-tahapan' && <Item label="Tahap Approval" value={TAHAPAN_LABEL[row.tahapan ?? ''] ?? row.tahapan ?? ''} />}
         {kind === 'waktu-tahapan' && <Item label="Kategori" value={KATEGORI_TAHAPAN[row.tahapan ?? '']?.label ?? '-'} />}
-        {kind !== 'waktu-tahapan' && <Item label="Jenis Konten" value={row.jenis_konten_nama ?? ''} />}
+        {kind === 'waktu-notifikasi' && <Item label="Pengingat" value={rowTitle(kind, row)} />}
+        {kind === 'waktu-notifikasi' && <Item label="Menit Sebelum Batas" value={String(row.menit_sebelum ?? '')} />}
+        {kind === 'waktu-notifikasi' && <Item label="Status" value={row.aktif ? 'Aktif' : 'Nonaktif'} />}
+        {kind !== 'waktu-tahapan' && kind !== 'waktu-notifikasi' && <Item label="Jenis Konten" value={row.jenis_konten_nama ?? ''} />}
         {kind === 'bobot-task' && <Item label="Bobot" value={BOBOT_LABEL[row.bobot ?? ''] ?? row.bobot ?? ''} />}
         {kind === 'durasi-revisi' && <Item label="Tingkat Revisi" value={row.tingkat ?? ''} />}
-        <Item label="Durasi (menit)" value={String(row.durasi_menit)} />
-        {kind !== 'waktu-tahapan' && <Item label="Dibuat Oleh" value={row.created_by ?? ''} />}
-        {kind !== 'waktu-tahapan' && <Item label="Tanggal Dibuat" value={fmtWib(row.created_at)} />}
+        {kind !== 'waktu-notifikasi' && <Item label="Durasi (menit)" value={String(row.durasi_menit)} />}
+        {kind !== 'waktu-tahapan' && kind !== 'waktu-notifikasi' && <Item label="Dibuat Oleh" value={row.created_by ?? ''} />}
+        {kind !== 'waktu-tahapan' && kind !== 'waktu-notifikasi' && <Item label="Tanggal Dibuat" value={fmtWib(row.created_at)} />}
         <Item label="Diupdate Oleh" value={row.updated_by ?? ''} />
         <Item label="Terakhir Diupdate" value={fmtWib(row.updated_at)} />
       </div>
