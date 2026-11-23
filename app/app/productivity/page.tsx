@@ -7,6 +7,7 @@ import { DateField, FilterCard, SelectField } from '../components/FilterCard';
 import { formatKontenKode, formatPicLabel } from '@/lib/pic-utils';
 import { fmtWib } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow } from '@/lib/use-sim-now';
 import { unduhExcel as exportExcel } from '@/lib/export-excel';
 import ExportButtons from '../components/ExportButtons';
 import type { ProdRow } from '@/lib/productivity';
@@ -28,14 +29,13 @@ export default function ProductivityPage() {
   const [data, setData] = useState<Resp | null>(null);
   const [applied, setApplied] = useState<Filter>(NO_FILTER);
   const [draft, setDraft] = useState<Filter>(NO_FILTER);
-  const [now, setNow] = useState<string | null>(null);
+  const simMs = useSimNow();
+  const now = simMs !== null ? new Date(simMs).toISOString() : null;
   const [popup, setPopup] = useState<ProdRow | null>(null);
 
   const load = useCallback(async (f: Filter) => {
     const res = await fetch(`/api/productivity?${qsOf(f)}`, { cache: 'no-store' });
     if (res.ok) setData(await res.json());
-    const c = await fetch('/api/sim-clock', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
-    if (c?.now) setNow(c.now);
   }, []);
 
   // default tampil per bulan: bulan dan tahun simulasi saat ini

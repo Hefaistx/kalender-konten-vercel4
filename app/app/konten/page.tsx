@@ -5,6 +5,8 @@ import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
 import { TAHAP_LABEL, TahapKode, diffMinutes, fmtDurasi, fmtJam, peringatanMulaiAwal, unggahMulai, wibDateStr } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
+import { wibDayAsLocal } from '@/lib/sim-now';
 import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_ROLES, isPicOf, splitPicNames, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
@@ -228,7 +230,7 @@ function DateRangePicker({
   dari: string; sampai: string;
   onDariChange: (v: string) => void; onSampaiChange: (v: string) => void;
 }) {
-  const now = new Date();
+  const now = wibDayAsLocal(useSimNowOr());
   const [open, setOpen] = useState(false);
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
@@ -270,7 +272,7 @@ function DateRangePicker({
     const isEnd = ds === sampai;
     const rangeEnd = sampai || (selecting && hovered && hovered >= dari ? hovered : null);
     const inRange = !!(dari && rangeEnd && ds > dari && ds < rangeEnd);
-    const isToday = ds === now.toISOString().slice(0, 10);
+    const isToday = ds === `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
     if (isStart || isEnd) return 'bg-blue-600 text-white rounded-full font-bold z-10';
     if (inRange) return 'bg-blue-100 text-blue-800';
@@ -285,11 +287,16 @@ function DateRangePicker({
     ? `${dari ? formatDateDMY(dari) : '?'} — ${sampai ? formatDateDMY(sampai) : '...'}`
     : null;
 
+  function toggleOpen() {
+    if (!open) { setViewYear(now.getFullYear()); setViewMonth(now.getMonth()); }
+    setOpen(o => !o);
+  }
+
   return (
     <div ref={ref} className="relative">
       <button
         type="button"
-        onClick={() => setOpen(o => !o)}
+        onClick={toggleOpen}
         className={`w-full border rounded-lg px-3 py-2 text-sm bg-white text-left flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors ${
           open ? 'border-blue-500' : 'border-slate-300 hover:border-slate-400'
         }`}
@@ -366,7 +373,7 @@ const EMPTY_FILTER: FilterState = {
   lokasi: EMPTY_LOKASI_FILTER,
 };
 
-async function exportToExcel(rows: Konten[], exporterName: string, jenisKontenList: string[], akunList: string[]) {
+async function exportToExcel(rows: Konten[], exporterName: string, jenisKontenList: string[], akunList: string[], nowMs: number | null) {
   const XLSX = await import('xlsx-js-style');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const ws: Record<string, any> = {};
@@ -525,7 +532,7 @@ async function exportToExcel(rows: Konten[], exporterName: string, jenisKontenLi
   });
 
   // Meta rows
-  const now = new Date();
+  const now = new Date(nowMs ?? Date.now());
   const metaRow = sumTotalRow + 2;
   ws[XLSX.utils.encode_cell({ r: metaRow, c: 0 })] = {
     v: `Exported by : ${exporterName}`,
@@ -599,10 +606,10 @@ export default function KontenPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const [nowIso, setNowIso] = useState('');
+  const simMs = useSimNow();
+  const nowIso = simMs !== null ? new Date(simMs).toISOString() : '';
 
   function loadList() {
-    fetch('/api/sim-clock', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(c => { if (c) setNowIso(c.now); }).catch(() => {});
     fetch('/api/konten')
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then(data => { if (Array.isArray(data)) setList(data); window.dispatchEvent(new Event('konten-changed')); })
@@ -863,7 +870,7 @@ export default function KontenPage() {
           <button
             onClick={async () => {
               const uid = localStorage.getItem('active_user_id') ?? '';
-              try { await exportToExcel(filtered, EXPORTER_NAMES[uid] ?? 'Unknown', allJenisKonten, allAkun); }
+              try { await exportToExcel(filtered, EXPORTER_NAMES[uid] ?? 'Unknown', allJenisKonten, allAkun, simMs); }
               catch { window.alert('Gagal export Excel. Coba lagi.'); }
             }}
             className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm transition-colors cursor-pointer"

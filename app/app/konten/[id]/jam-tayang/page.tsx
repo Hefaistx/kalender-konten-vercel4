@@ -6,6 +6,7 @@ import StatusBadge from '../../../components/StatusBadge';
 import { USER_ROLES, formatKontenKode } from '@/lib/pic-utils';
 import { fmtWib, wibDateStr, wibHHmm } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow } from '@/lib/use-sim-now';
 
 const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-shadow';
 
@@ -28,6 +29,7 @@ export default function JamTayangPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const [konten, setKonten] = useState<Konten | null>(null);
+  const simMs = useSimNow();
   const [userId, setUserId] = useState('');
   const [tanggal, setTanggal] = useState('');
   const [jam, setJam] = useState('');
@@ -98,7 +100,7 @@ export default function JamTayangPage() {
           </div>
           <StatusBadge status={konten.workflow_status} />
         </div>
-        <p className="text-xs text-slate-500">Jam tayang saat ini: <strong>{konten.jam_tayang ? fmtWib(konten.jam_tayang) : 'belum diset'}</strong> · Waktu simulasi: <strong>{fmtWib(konten.now)}</strong></p>
+        <p className="text-xs text-slate-500">Jam tayang saat ini: <strong>{konten.jam_tayang ? fmtWib(konten.jam_tayang) : 'belum diset'}</strong> · Waktu simulasi: <strong>{fmtWib(simMs !== null ? new Date(simMs).toISOString() : konten.now)}</strong></p>
       </div>
 
       {!boleh && (

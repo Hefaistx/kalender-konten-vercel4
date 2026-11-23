@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
 import { fmtJam, fmtWib, fmtDurasi, peringatanMulaiAwal, TAHAP_LABEL } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow } from '@/lib/use-sim-now';
 import { formatPicLabel, formatUserLabel, formatKontenKode, USER_ROLES, isPicOf, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 
 const LOKASI_TYPE_LABELS: Record<string, string> = {
@@ -224,6 +225,8 @@ function buildRounds(rows: TahapRow[]) {
 }
 
 function SlaPanel({ konten }: { konten: Konten }) {
+  const simMs = useSimNow();
+  const nowIso = simMs !== null ? new Date(simMs).toISOString() : konten.now;
   if (!konten.plotted_at) {
     const pesan: Record<string, string> = {
       belum_ada_jam_tayang: 'Menunggu Head Digital Marketing menetapkan jam tayang.',
@@ -265,7 +268,7 @@ function SlaPanel({ konten }: { konten: Konten }) {
 
       {(() => {
         // tahap yang melewati batasnya, terpisah dari status tayang konten
-        const nowMs = new Date(konten.now).getTime();
+        const nowMs = new Date(nowIso).getTime();
         const over = konten.tahap
           .map(t => {
             const label = TAHAP_LABEL[t.tahap as keyof typeof TAHAP_LABEL] ?? t.tahap;
@@ -296,16 +299,16 @@ function SlaPanel({ konten }: { konten: Konten }) {
             title={g.title}
             summary={g.berikutnya ? g.summary : undefined}
             rows={g.rows}
-            now={konten.now}
+            now={nowIso}
             rencana={g.awal}
             defaultOpen={!g.berikutnya}
           />
         ))}
         {konten.tahap.some(t => t.tahap === 'unggah') && (
-          <RoundGroup title="Publikasi" rows={konten.tahap.filter(t => t.tahap === 'unggah')} now={konten.now} rencana defaultOpen />
+          <RoundGroup title="Publikasi" rows={konten.tahap.filter(t => t.tahap === 'unggah')} now={nowIso} rencana defaultOpen />
         )}
       </div>
-      <p className="text-xs text-slate-400">Waktu simulasi {fmtWib(konten.now)}. Jam SLA approver dihitung sejak konten tersedia untuknya, tidak lebih awal dari jadwal rencana tahap itu. Rencana hanya ada pada pengerjaan awal dan publikasi; putaran revisi tidak punya rencana.</p>
+      <p className="text-xs text-slate-400">Waktu simulasi {fmtWib(nowIso)}. Jam SLA approver dihitung sejak konten tersedia untuknya, tidak lebih awal dari jadwal rencana tahap itu. Rencana hanya ada pada pengerjaan awal dan publikasi; putaran revisi tidak punya rencana.</p>
     </div>
   );
 }
@@ -316,6 +319,7 @@ export default function KontenDetailPage() {
   const searchParams = useSearchParams();
   const backTo = searchParams.get('from') === 'tugas' ? '/tugas' : '/konten';
   const [konten, setKonten] = useState<Konten | null>(null);
+  const simMs = useSimNow();
   const [role, setRole] = useState('');
   const [userId, setUserId] = useState('');
   const [approveLoading, setApproveLoading] = useState(false);
@@ -372,7 +376,7 @@ export default function KontenDetailPage() {
 
   async function doMulai() {
     const produksi = konten?.tahap.find(t => t.tahap === 'produksi' && t.attempt === 1);
-    const peringatan = peringatanMulaiAwal(produksi?.rencana_mulai, konten?.now);
+    const peringatan = peringatanMulaiAwal(produksi?.rencana_mulai, simMs !== null ? new Date(simMs).toISOString() : konten?.now);
     if (peringatan && !window.confirm(peringatan)) return;
     setMulaiLoading(true);
     setMulaiError('');

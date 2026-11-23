@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { formatPicLabel } from '@/lib/pic-utils';
 import { TAHAP_LABEL, TahapKode, WORK_END, WORK_START, fmtJam, fmtWib, toWib, wibDateStr } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { useSimNow } from '@/lib/use-sim-now';
 import { DateField, FilterCard, PillTabs, SelectField } from '../components/FilterCard';
 
 type Block = { konten_id: number; judul: string; tahap: TahapKode; attempt: number; mulai: string; selesai: string; state: 'rencana' | 'berjalan' | 'selesai'; bentrok: boolean; over_menit: number; akhir_aktual: string | null };
@@ -57,6 +58,7 @@ function pack(blocks: Block[]): Block[][] {
 export default function TimelinePage() {
   const [date, setDate] = useState(''); // tanggal yang diterapkan; kosong = hari ini menurut jam simulasi
   const [data, setData] = useState<Data | null>(null);
+  const simMs = useSimNow();
   const [tab, setTab] = useState<Tab>('semua');
   const [applied, setApplied] = useState<Filter>(NO_FILTER);
   const [draftDate, setDraftDate] = useState('');
@@ -85,11 +87,12 @@ export default function TimelinePage() {
 
   if (!data) return <p className="text-sm text-slate-400">Memuat...</p>;
   const day = data.date;
-  const today = wibDateStr(new Date(data.now));
+  const nowIso = simMs !== null ? new Date(simMs).toISOString() : data.now;
+  const today = wibDateStr(new Date(nowIso));
   const t0 = toWib(day, `${String(FROM_H).padStart(2, '0')}:00`).getTime();
   const pct = (iso: string | number) => Math.min(100, Math.max(0, ((new Date(iso).getTime() - t0) / 60_000 / SPAN) * 100));
   const hours = Array.from({ length: TO_H - FROM_H + 1 }, (_, i) => FROM_H + i);
-  const nowPct = today === day ? pct(data.now) : null;
+  const nowPct = today === day ? pct(nowIso) : null;
   const bentrokCount = data.lanes.reduce((n, l) => n + l.blocks.filter(b => b.bentrok).length, 0);
   const hariLabel = day === today ? ' (hari ini)' : day === addDays(today, -1) ? ' (kemarin)' : day === addDays(today, 1) ? ' (besok)' : '';
 
@@ -113,7 +116,7 @@ export default function TimelinePage() {
     <div className="max-w-7xl space-y-5">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Timeline Produksi dan Approval</h1>
-        <p className="text-sm text-slate-400 mt-0.5">Blok waktu produksi per PIC dan approval per tahap. Blok yang bertumpuk pada satu baris adalah bentrok (peringatan, tidak diblok). Waktu simulasi {fmtWib(data.now)}.</p>
+        <p className="text-sm text-slate-400 mt-0.5">Blok waktu produksi per PIC dan approval per tahap. Blok yang bertumpuk pada satu baris adalah bentrok (peringatan, tidak diblok). Waktu simulasi {fmtWib(nowIso)}.</p>
       </div>
 
       <FilterCard title={`Filter — Tanggal ${fmtTanggal(day)}${hariLabel}`} onApply={apply} onReset={reset}>
