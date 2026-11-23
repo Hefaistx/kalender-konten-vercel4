@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMinutes,
+  approvalBentrokWarnings,
+  picBentrokErrors,
   approvalBatas,
   cekJamTayangBesok,
   cekJarakJamTayang,
@@ -25,7 +27,7 @@ describe('rencana: hitung mundur dari Jam Mulai Approval Manager', () => {
   const plan = computePlan({
     tanggalProduksi: '2026-12-01',
     jamManager: '12:00',
-    jamTayang: at('15:00'),
+    jamTayang: at('15:00', '2026-12-02'),
     durasi,
     now: at('08:00'),
   });
@@ -59,7 +61,7 @@ describe('rencana: hitung mundur dari Jam Mulai Approval Manager', () => {
   it('now menentukan error batas produksi lewat dan warning mulai produksi', () => {
     const lewat = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '12:00', jamTayang: at('15:00'), durasi, now: at('11:00') });
     expect(lewat.errors.some(e => e.includes('sudah lewat dari waktu sekarang'))).toBe(true);
-    const sebagian = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '12:00', jamTayang: at('15:00'), durasi, now: at('10:00') });
+    const sebagian = computePlan({ tanggalProduksi: '2026-12-01', jamManager: '12:00', jamTayang: at('15:00', '2026-12-02'), durasi, now: at('10:00') });
     expect(sebagian.errors).toEqual([]);
     expect(sebagian.warnings.some(w => w.includes('09:00 sudah lewat'))).toBe(true);
   });
@@ -243,5 +245,65 @@ describe('aturan Jam Tayang', () => {
     it('konten tanpa jam tayang diabaikan', () => {
       expect(cek('14:00', 15, [{ ...lain[0], jamTayang: null }])).toBeNull();
     });
+  });
+});
+
+describe('aturan plotting: Tanggal Produksi', () => {
+  const plan = (tanggalProduksi: string, jamManager: string, now = at('07:00', '2026-11-30')) =>
+    computePlan({ tanggalProduksi, jamManager, jamTayang: at('15:00', '2026-12-02'), durasi, now });
+
+  it('tanggal produksi sama dengan tanggal Jam Tayang ditolak', () => {
+    expect(plan('2026-12-02', '12:00').errors.some(e => e.includes('harus lebih awal dari tanggal tayang'))).toBe(true);
+  });
+  it('tanggal produksi setelah tanggal Jam Tayang ditolak', () => {
+    expect(plan('2026-12-03', '12:00').errors.some(e => e.includes('harus lebih awal dari tanggal tayang'))).toBe(true);
+  });
+  it('sehari sebelum tanggal Jam Tayang diperbolehkan', () => {
+    expect(plan('2026-12-01', '12:00').errors).toEqual([]);
+  });
+  it('tanggal produksi hari ini diperbolehkan, kemarin ditolak', () => {
+    expect(plan('2026-11-30', '12:00').errors).toEqual([]);
+    expect(plan('2026-11-29', '12:00').errors.some(e => e.includes('sudah lewat'))).toBe(true);
+  });
+});
+
+describe('aturan plotting: jam kerja', () => {
+  const plan = (jamManager: string) =>
+    computePlan({ tanggalProduksi: '2026-12-01', jamManager, jamTayang: at('23:00', '2026-12-02'), durasi, now: at('07:00', '2026-11-30') });
+
+  it('Jam Mulai Produksi 07:59 ditolak, 08:00 diperbolehkan', () => {
+    expect(plan('10:59').errors.some(e => e.includes('lebih awal dari 08:00'))).toBe(true);
+    expect(plan('11:00').errors).toEqual([]);
+  });
+  it('selesai melewati 16:00 hanya peringatan dan tetap bisa disimpan', () => {
+    const r = plan('16:00');
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.some(w => w.includes('melewati jam kerja 16:00'))).toBe(true);
+  });
+  it('selesai tepat 16:00 tanpa peringatan, semenit lebih memperingatkan', () => {
+    expect(plan('15:30').warnings).toEqual([]);
+    expect(plan('15:31').warnings.some(w => w.includes('melewati jam kerja'))).toBe(true);
+  });
+});
+
+describe('aturan plotting: bentrok jadwal', () => {
+  const prod = { mulai: at('12:00'), selesai: at('14:00') };
+  const lain = (mulai: string, selesai: string) => [{ judul: 'Konten C', picNama: 'X', jenis: 'produksi' as const, mulai: at(mulai), selesai: at(selesai) }];
+
+  it('jendela produksi PIC yang beririsan 1 menit ditolak dan menyebut konten lain', () => {
+    const e = picBentrokErrors(prod, lain('09:00', '12:01'));
+    expect(e).toHaveLength(1);
+    expect(e[0]).toContain('Konten C');
+  });
+  it('jendela yang bersentuhan (selesai = mulai) diperbolehkan', () => {
+    expect(picBentrokErrors(prod, lain('09:00', '12:00'))).toEqual([]);
+    expect(picBentrokErrors(prod, lain('14:00', '16:00'))).toEqual([]);
+  });
+  it('approval beririsan hanya peringatan', () => {
+    const t = { tahap: 'manager_smbd' as const, durasi: 30, mulai: at('12:00'), selesai: at('12:30') };
+    const w = approvalBentrokWarnings(t, lain('12:29', '13:00'));
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('Konten C');
+    expect(approvalBentrokWarnings(t, lain('12:30', '13:00'))).toEqual([]);
   });
 });

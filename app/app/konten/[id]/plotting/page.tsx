@@ -87,7 +87,7 @@ export default function PlottingPage() {
       if (!prev) {
         setPicIds(d.usulan.pic_ids);
         setBobotId(d.usulan.bobot_id ? String(d.usulan.bobot_id) : '');
-        setTanggal(d.usulan.tanggal_produksi ?? d.usulan.tanggal_default ?? '');
+        setTanggal(d.usulan.tanggal_produksi ?? '');
         setJamManager(d.usulan.jam_manager ?? '');
       }
       return true;
@@ -236,7 +236,15 @@ export default function PlottingPage() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">Tanggal produksi <span className="text-red-500">*</span></label>
-                <input type="date" className={inputCls} value={tanggal} onChange={e => setTanggal(e.target.value)} />
+                <input
+                  type="date"
+                  className={inputCls}
+                  value={tanggal}
+                  min={data ? wibDateStr(new Date(data.now)) : undefined}
+                  max={data?.usulan.tanggal_default ? wibDateStr(new Date(new Date(`${data.usulan.tanggal_default}T00:00:00+07:00`).getTime() - 86_400_000)) : undefined}
+                  onChange={e => setTanggal(e.target.value)}
+                />
+                <p className="text-xs text-slate-400 mt-1">Harus lebih awal dari tanggal tayang dan tidak boleh sudah lewat.</p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">Jam approval Manager (WIB) <span className="text-red-500">*</span></label>
