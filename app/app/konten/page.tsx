@@ -8,6 +8,9 @@ import { useClockRefresh } from '@/lib/use-clock-refresh';
 import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
 import { wibDayAsLocal } from '@/lib/sim-now';
 import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_ROLES, isPicOf, splitPicNames, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
+import ExportButtons from '../components/ExportButtons';
+import { unduhExcel } from '@/lib/export-excel';
+import { KONTEN_EXPORT_HEAD, buildKontenExportRows, buildLokasi, buildPlatformStr, formatDateDMY, formatKontenId } from '@/lib/konten-export';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
 type Konten = {
@@ -83,114 +86,14 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50];
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent';
 
-const STATUS_LABELS: Record<string, string> = {
-  belum_ada_jam_tayang: 'Belum Ada Jam Tayang',
-  menunggu_plotting: 'Menunggu Plotting',
-  to_do: 'To-Do',
-  on_progress: 'On Progress',
-  pending_head_multimedia: 'Pending Head Multimedia',
-  rejected_head_multimedia: 'Rejected - Head Multimedia',
-  pending_head_dm: 'Pending Head Digital Marketing',
-  rejected_head_dm: 'Rejected - Head Digital Marketing',
-  pending_manager_smbd: 'Pending Manager BDSM',
-  rejected_manager_smbd: 'Rejected - Manager BDSM',
-  waiting_publish: 'Waiting Publish',
-  done: 'Done',
-  cancelled: 'Cancelled',
-  taken_down: 'Taken Down',
-};
-
 const PIC_FILTER_OPTIONS = Object.keys(PIC_JABATAN);
 
-function formatKontenId(k: { id: number; jenis_konten_nama?: string | null; tanggal_tayang?: string | null }): string {
-  const words = (k.jenis_konten_nama ?? '').trim().split(/\s+/).filter(Boolean);
-  const initials = words.length >= 2
-    ? words.map(w => w[0]).join('').toUpperCase().slice(0, 4)
-    : words.length === 1 ? words[0].slice(0, 3).toUpperCase()
-    : 'KNT';
-  const dt = k.tanggal_tayang ?? '';
-  const mmyyyy = dt.length >= 10 ? dt.slice(5, 7) + dt.slice(0, 4) : '000000';
-  const CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const s = k.id;
-  const rand = CHARS[s % 36] + CHARS[Math.floor(s / 36) % 36] + CHARS[Math.floor(s / 1296) % 36];
-  return `${initials}-${mmyyyy}-${rand}`;
-}
-
-function formatDateDMY(dateStr: string | null | undefined): string {
-  if (!dateStr) return '-';
-  const d = new Date(dateStr);
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+const BULAN_NAMES_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
 function toLocalDateStr(dateStr: string | null | undefined): string {
   if (!dateStr) return '';
   const d = new Date(dateStr);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function buildLokasi(tipe: string | null, kota: string | null, properti: string | null): string {
-  if (!tipe) return '-';
-  if (tipe === 'global') return 'Global';
-  if (tipe === 'kota') return kota ?? 'Kota';
-  if (tipe === 'segmented') return properti ?? (kota ? kota : 'Segmented');
-  if (tipe === 'lokasi') return properti ?? 'Lokasi';
-  return tipe;
-}
-
-function buildPlatformStr(platform: string | null, tipe: string | null): string {
-  if (!platform) return '-';
-  const label = !tipe ? null
-    : tipe === 'global' ? 'Global'
-    : tipe === 'kota' ? 'Kota'
-    : tipe === 'lokasi' ? 'Lokasi'
-    : tipe === 'segmented' ? 'Segmented'
-    : null;
-  if (!label) return platform;
-  return platform.split(', ').map(p => `${p} - ${label}`).join(', ');
-}
-
-const EXCEL_HEADERS = [
-  'NO', 'ID', 'TGL PRODUKSI', 'TGL TAYANG', 'AKUN', 'LOKASI', 'PLATFORM',
-  'JENIS KONTEN', 'KONTEN', 'PIC', 'TARGET INSIGHT', 'MATERI', 'STATUS', 'LINK KONTEN',
-];
-
-const SUMMARY_STATUS_KEYS = [
-  { key: 'belum_ada_jam_tayang', label: 'Belum Ada Jam Tayang' },
-  { key: 'menunggu_plotting', label: 'Menunggu Plotting' },
-  { key: 'to_do', label: 'To-Do' },
-  { key: 'on_progress', label: 'On Progress' },
-  { key: 'pending_head_multimedia', label: 'Pending Head Multimedia' },
-  { key: 'pending_head_dm', label: 'Pending Head Digital Marketing' },
-  { key: 'pending_manager_smbd', label: 'Pending Manager BDSM' },
-  { key: 'waiting_publish', label: 'Waiting Publish' },
-  { key: 'done', label: 'Done' },
-  { key: 'cancelled', label: 'Cancelled' },
-  { key: 'rejected_head_multimedia', label: 'Rejected - Head Multimedia' },
-  { key: 'rejected_head_dm', label: 'Rejected - Head Digital Marketing' },
-  { key: 'rejected_manager_smbd', label: 'Rejected - Manager BDSM' },
-];
-
-const EXPORTER_NAMES: Record<string, string> = {
-  '1': 'Anggri Nugroho - Tim Video',
-  '2': 'Rahmat - Tim Sosmed',
-  '3': 'Arif Hendrawan - Tim Desain',
-  '4': 'Fadli Hartanto - Manager BDSM',
-  '5': 'Ridlo S. Nugroho - Head Multimedia',
-  '6': 'Saskia Ekky - Head Digital Marketing',
-};
-
-const HARI_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-const BULAN_NAMES_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-
-function formatDateIdFull(d: Date): string {
-  const hari = HARI_NAMES[d.getDay()];
-  const tgl = String(d.getDate()).padStart(2, '0');
-  const bln = BULAN_NAMES_FULL[d.getMonth()];
-  const thn = d.getFullYear();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  const ss = String(d.getSeconds()).padStart(2, '0');
-  return `${hari}, ${tgl} ${bln} ${thn}, ${hh}:${mm}:${ss}`;
 }
 
 function ChevronDown() {
@@ -199,29 +102,6 @@ function ChevronDown() {
       <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
     </svg>
   );
-}
-
-function buildSummaryData(rows: Konten[], jenisKontenList: string[], akunList: string[]) {
-  const jkKeys = jenisKontenList.length > 0
-    ? jenisKontenList
-    : [...new Set(rows.map(r => r.jenis_konten_nama ?? '—'))].sort();
-  const platformKeys = [...new Set(rows.map(r => r.platform_nama).filter((v): v is string => !!v))].sort();
-  const kontenKeys = [...new Set(rows.map(r => r.tipe_konten_nama).filter((v): v is string => !!v))].sort();
-  const picKeys = [...new Set(rows.map(r => r.pic_name).filter((v): v is string => !!v))].sort();
-
-  const summaryRows = akunList.map(akun => {
-    const akunRows = rows.filter(r => r.akun_nama === akun);
-    return {
-      akun,
-      jkCounts: jkKeys.map(jk => akunRows.filter(r => r.jenis_konten_nama === jk).length),
-      statusCounts: SUMMARY_STATUS_KEYS.map(s => akunRows.filter(r => r.workflow_status === s.key).length),
-      platformCounts: platformKeys.map(p => akunRows.filter(r => r.platform_nama === p).length),
-      kontenCounts: kontenKeys.map(k => akunRows.filter(r => r.tipe_konten_nama === k).length),
-      picCounts: picKeys.map(p => akunRows.filter(r => r.pic_name === p).length),
-      total: akunRows.length,
-    };
-  });
-  return { rows: summaryRows, jkKeys, platformKeys, kontenKeys, picKeys };
 }
 
 function DateRangePicker({
@@ -373,206 +253,6 @@ const EMPTY_FILTER: FilterState = {
   akun: '', jenisKonten: '', pic: '', targetInsight: '', materi: '',
   lokasi: EMPTY_LOKASI_FILTER,
 };
-
-async function exportToExcel(rows: Konten[], exporterName: string, jenisKontenList: string[], akunList: string[], nowMs: number | null) {
-  const XLSX = await import('xlsx-js-style');
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ws: Record<string, any> = {};
-  const NUM_COLS = EXCEL_HEADERS.length;
-
-  const hdrBg = 'BDD7EE';
-  const darkBlue = '1C3972';
-  const thin = (rgb: string) => ({ style: 'thin', color: { rgb } });
-  const border = () => ({ top: thin('D0D8E8'), bottom: thin('D0D8E8'), left: thin('D0D8E8'), right: thin('D0D8E8') });
-  const boldBorder = () => ({ top: thin('1C3972'), bottom: thin('1C3972'), left: thin('1C3972'), right: thin('1C3972') });
-
-  // --- Header row ---
-  EXCEL_HEADERS.forEach((h, c) => {
-    ws[XLSX.utils.encode_cell({ r: 0, c })] = {
-      v: h,
-      s: {
-        font: { bold: true, sz: 10, color: { rgb: darkBlue }, name: 'Calibri' },
-        fill: { fgColor: { rgb: hdrBg }, patternType: 'solid' },
-        alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-        border: boldBorder(),
-      },
-    };
-  });
-
-  // --- Data rows with alternating empty rows ---
-  rows.forEach((k, ri) => {
-    const r = 1 + ri * 2;
-    const rowData = [
-      ri + 1,
-      formatKontenId(k),
-      formatDateDMY(k.tanggal_produksi),
-      formatDateDMY(k.tanggal_tayang),
-      k.akun_nama ?? '-',
-      buildLokasi(k.tipe_lokasi, k.lokasi_kota, k.properti_nama),
-      buildPlatformStr(k.platform_nama, k.tipe_lokasi),
-      k.jenis_konten_nama ?? '-',
-      k.tipe_konten_nama ?? '-',
-      formatPicLabel(k.pic_name),
-      k.target_insight_nama ?? '-',
-      k.materi ?? '-',
-      STATUS_LABELS[k.workflow_status] ?? k.workflow_status,
-      k.link_konten ?? '-',
-    ];
-    rowData.forEach((val, c) => {
-      ws[XLSX.utils.encode_cell({ r, c })] = {
-        v: val,
-        s: {
-          font: { sz: 10, name: 'Calibri' },
-          alignment: { horizontal: 'left', vertical: 'center', wrapText: true },
-          border: border(),
-        },
-      };
-    });
-    // empty row after each data row
-  });
-
-  // --- Summary table: No | Jenis Konten | [Akun: DP | DJ] | [Status...] | Total ---
-  const dataEnd = rows.length > 0 ? 1 + (rows.length - 1) * 2 : 0;
-  const sumStart = dataEnd + 3;
-
-  const { rows: summaryRows, jkKeys, platformKeys, kontenKeys, picKeys } = buildSummaryData(rows, jenisKontenList, akunList);
-  const nJK = jkKeys.length;
-  const nStatus = SUMMARY_STATUS_KEYS.length;
-  const nPlatform = platformKeys.length;
-  const nKonten = kontenKeys.length;
-  const nPIC = picKeys.length;
-  const colJKStart = 2;
-  const colStatusStart = 2 + nJK;
-  const colPlatformStart = 2 + nJK + nStatus;
-  const colKontenStart = 2 + nJK + nStatus + nPlatform;
-  const colPICStart = 2 + nJK + nStatus + nPlatform + nKonten;
-  const colTotal = 2 + nJK + nStatus + nPlatform + nKonten + nPIC;
-  const sumCols = colTotal + 1;
-
-  const grpHdrStyle = {
-    font: { bold: true, sz: 9, color: { rgb: 'FFFFFF' }, name: 'Calibri' },
-    fill: { fgColor: { rgb: darkBlue }, patternType: 'solid' },
-    alignment: { horizontal: 'center', vertical: 'center' },
-    border: boldBorder(),
-  };
-  const subHdrStyle = {
-    font: { bold: true, sz: 9, color: { rgb: 'FFFFFF' }, name: 'Calibri' },
-    fill: { fgColor: { rgb: '2E5FA3' }, patternType: 'solid' },
-    alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-    border: boldBorder(),
-  };
-
-  // Row 0: title
-  ws[XLSX.utils.encode_cell({ r: sumStart, c: 0 })] = {
-    v: 'SUMMARY KONTEN',
-    s: {
-      font: { bold: true, sz: 11, color: { rgb: 'FFFFFF' }, name: 'Calibri' },
-      fill: { fgColor: { rgb: darkBlue }, patternType: 'solid' },
-      alignment: { horizontal: 'center', vertical: 'center' },
-    },
-  };
-  for (let c = 1; c < sumCols; c++) {
-    ws[XLSX.utils.encode_cell({ r: sumStart, c })] = {
-      v: '', s: { fill: { fgColor: { rgb: darkBlue }, patternType: 'solid' } },
-    };
-  }
-
-  // Row 1: Group headers
-  const grpHeaders = [
-    'NO', 'AKUN',
-    'JENIS KONTEN', ...Array(Math.max(0, nJK - 1)).fill(''),
-    'STATUS', ...Array(Math.max(0, nStatus - 1)).fill(''),
-    ...(nPlatform > 0 ? ['PLATFORM', ...Array(nPlatform - 1).fill('')] : []),
-    ...(nKonten > 0 ? ['TIPE KONTEN', ...Array(nKonten - 1).fill('')] : []),
-    ...(nPIC > 0 ? ['PIC', ...Array(nPIC - 1).fill('')] : []),
-    'TOTAL',
-  ];
-  grpHeaders.forEach((v, c) => {
-    ws[XLSX.utils.encode_cell({ r: sumStart + 1, c })] = { v, s: grpHdrStyle };
-  });
-
-  // Row 2: Sub-headers
-  const subHeaders = [
-    'NO', 'AKUN',
-    ...jkKeys,
-    ...SUMMARY_STATUS_KEYS.map(s => s.label),
-    ...platformKeys,
-    ...kontenKeys,
-    ...picKeys.map(p => formatPicLabel(p)),
-    'TOTAL',
-  ];
-  subHeaders.forEach((h, c) => {
-    ws[XLSX.utils.encode_cell({ r: sumStart + 2, c })] = { v: h, s: subHdrStyle };
-  });
-
-  // Data rows — one per Akun
-  summaryRows.forEach(({ akun, jkCounts, statusCounts, platformCounts, kontenCounts, picCounts, total }, ri) => {
-    const r = sumStart + 3 + ri;
-    const rowData = [ri + 1, akun, ...jkCounts, ...statusCounts, ...platformCounts, ...kontenCounts, ...picCounts, total];
-    rowData.forEach((val, c) => {
-      ws[XLSX.utils.encode_cell({ r, c })] = {
-        v: val,
-        s: { font: { sz: 9, name: 'Calibri' }, alignment: { horizontal: c < 2 ? 'left' : 'center', vertical: 'center' }, border: border() },
-      };
-    });
-  });
-
-  // Total row
-  const sumTotalRow = sumStart + 3 + summaryRows.length;
-  const jkTotals = jkKeys.map((_, ji) => summaryRows.reduce((acc, r) => acc + r.jkCounts[ji], 0));
-  const statusTotals = SUMMARY_STATUS_KEYS.map((_, si) => summaryRows.reduce((acc, r) => acc + r.statusCounts[si], 0));
-  const platformTotals = platformKeys.map((_, pi) => summaryRows.reduce((acc, r) => acc + r.platformCounts[pi], 0));
-  const kontenTotals = kontenKeys.map((_, ki) => summaryRows.reduce((acc, r) => acc + r.kontenCounts[ki], 0));
-  const picTotals = picKeys.map((_, pi) => summaryRows.reduce((acc, r) => acc + r.picCounts[pi], 0));
-  const grandTotal = summaryRows.reduce((acc, r) => acc + r.total, 0);
-  ['', 'TOTAL', ...jkTotals, ...statusTotals, ...platformTotals, ...kontenTotals, ...picTotals, grandTotal].forEach((val, c) => {
-    ws[XLSX.utils.encode_cell({ r: sumTotalRow, c })] = {
-      v: val,
-      s: { font: { bold: true, sz: 9, name: 'Calibri' }, fill: { fgColor: { rgb: 'BDD7EE' }, patternType: 'solid' }, alignment: { horizontal: c < 2 ? 'left' : 'center', vertical: 'center' }, border: boldBorder() },
-    };
-  });
-
-  // Meta rows
-  const now = new Date(nowMs ?? Date.now());
-  const metaRow = sumTotalRow + 2;
-  ws[XLSX.utils.encode_cell({ r: metaRow, c: 0 })] = {
-    v: `Exported by : ${exporterName}`,
-    s: { font: { italic: true, sz: 9, color: { rgb: '2E7D32' }, name: 'Calibri' } },
-  };
-  ws[XLSX.utils.encode_cell({ r: metaRow + 1, c: 0 })] = {
-    v: `Generated on : ${formatDateIdFull(now)}`,
-    s: { font: { italic: true, sz: 9, color: { rgb: '1565C0' }, name: 'Calibri' } },
-  };
-
-  const lastRow = metaRow + 1;
-  const lastCol = Math.max(NUM_COLS, sumCols) - 1;
-  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: lastCol } });
-  ws['!merges'] = [
-    { s: { r: sumStart, c: 0 }, e: { r: sumStart, c: sumCols - 1 } },
-    { s: { r: sumStart + 1, c: 0 }, e: { r: sumStart + 2, c: 0 } },
-    { s: { r: sumStart + 1, c: 1 }, e: { r: sumStart + 2, c: 1 } },
-    { s: { r: sumStart + 1, c: colTotal }, e: { r: sumStart + 2, c: colTotal } },
-    ...(nJK > 1 ? [{ s: { r: sumStart + 1, c: colJKStart }, e: { r: sumStart + 1, c: colJKStart + nJK - 1 } }] : []),
-    ...(nStatus > 1 ? [{ s: { r: sumStart + 1, c: colStatusStart }, e: { r: sumStart + 1, c: colStatusStart + nStatus - 1 } }] : []),
-    ...(nPlatform > 1 ? [{ s: { r: sumStart + 1, c: colPlatformStart }, e: { r: sumStart + 1, c: colPlatformStart + nPlatform - 1 } }] : []),
-    ...(nKonten > 1 ? [{ s: { r: sumStart + 1, c: colKontenStart }, e: { r: sumStart + 1, c: colKontenStart + nKonten - 1 } }] : []),
-    ...(nPIC > 1 ? [{ s: { r: sumStart + 1, c: colPICStart }, e: { r: sumStart + 1, c: colPICStart + nPIC - 1 } }] : []),
-  ];
-  ws['!cols'] = [
-    { wch: 5 }, { wch: 7 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 22 },
-    { wch: 18 }, { wch: 14 }, { wch: 13 }, { wch: 20 }, { wch: 14 }, { wch: 28 },
-    { wch: 16 }, { wch: 35 },
-  ];
-  ws['!rows'] = [{ hpt: 24 }];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Konten');
-
-  const d = now;
-  const fn = `KalenderKonten_${String(d.getDate()).padStart(2, '0')}${BULAN_NAMES_FULL[d.getMonth()]}${d.getFullYear()}_${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}.xlsx`;
-  XLSX.writeFile(wb, fn);
-}
-
 
 export default function KontenPage() {
   const [list, setList] = useState<Konten[]>([]);
@@ -859,6 +539,19 @@ export default function KontenPage() {
   const safePage = Math.min(currentPage, Math.max(1, totalPages));
   const pagedFiltered = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
+  const exportKonten = async () => {
+    try {
+      await unduhExcel({
+        judul: 'Daftar Konten',
+        subjudul: `${filtered.length} konten`,
+        head: KONTEN_EXPORT_HEAD,
+        rows: buildKontenExportRows(filtered, simMs),
+        berkas: 'DaftarKonten.xlsx',
+        sheet: 'Konten',
+      });
+    } catch { window.alert('Gagal export Excel. Coba lagi.'); }
+  };
+
   return (
     <div>
       {/* Header */}
@@ -868,22 +561,10 @@ export default function KontenPage() {
           <p className="text-sm text-slate-400 mt-0.5">{filtered.length} konten ditemukan</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={async () => {
-              const uid = localStorage.getItem('active_user_id') ?? '';
-              try { await exportToExcel(filtered, EXPORTER_NAMES[uid] ?? 'Unknown', allJenisKonten, allAkun, simMs); }
-              catch { window.alert('Gagal export Excel. Coba lagi.'); }
-            }}
-            className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm transition-colors cursor-pointer"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-            </svg>
-            Export Excel
-          </button>
+          <ExportButtons onExcel={exportKonten} />
           {role && role !== 'tim_sosmed' && (
             <Link href="/konten/new"
-              className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors">
+              className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors print:hidden">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
               </svg>
@@ -894,7 +575,7 @@ export default function KontenPage() {
       </div>
 
       {/* Status Tabs — paling atas */}
-      <div className="flex gap-1.5 mb-4 overflow-x-auto pb-1.5 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-track]:bg-slate-100 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400 [&::-webkit-scrollbar-thumb]:rounded-full">
+      <div className="print:hidden flex gap-1.5 mb-4 overflow-x-auto pb-1.5 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-track]:bg-slate-100 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400 [&::-webkit-scrollbar-thumb]:rounded-full">
         {STATUS_TABS.map(tab => (
           <button
             key={tab.value}
@@ -914,7 +595,7 @@ export default function KontenPage() {
       </div>
 
       {/* Filter — collapsible */}
-      <div className="bg-white border border-slate-200 rounded-xl shadow-sm mb-5">
+      <div className="print:hidden bg-white border border-slate-200 rounded-xl shadow-sm mb-5">
         <button
           onClick={() => setFilterOpen(o => !o)}
           className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 rounded-xl transition-colors"
@@ -1093,7 +774,7 @@ export default function KontenPage() {
 
       {/* Summary — di bawah filter */}
       {totalAll > 0 && (
-        <div className="mb-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <div className="print:hidden mb-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
           <p className="text-sm font-semibold text-slate-700 mb-3">Summary:</p>
           <div className="flex flex-wrap gap-3">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-slate-700 text-white font-medium">
@@ -1142,7 +823,7 @@ export default function KontenPage() {
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Lokasi</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Target Insight</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
-              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right">Aksi</th>
+              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right print:hidden">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -1211,7 +892,7 @@ export default function KontenPage() {
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasi(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
                 <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
-                <td className="px-4 py-3.5">
+                <td className="px-4 py-3.5 print:hidden">
                   <div className="flex items-center gap-1 justify-end">
                     {role === 'tim_sosmed' && k.workflow_status === 'waiting_publish' && (
                       <button
@@ -1458,7 +1139,7 @@ export default function KontenPage() {
 
       {/* Pagination */}
       {(totalPages > 1 || filtered.length > 0) && (
-        <div className="flex items-center justify-between mt-4 flex-wrap gap-3">
+        <div className="print:hidden flex items-center justify-between mt-4 flex-wrap gap-3">
           <div className="flex items-center gap-2">
             <p className="text-sm text-slate-400">
               Halaman <span className="font-medium text-slate-700">{safePage}</span> dari{' '}
