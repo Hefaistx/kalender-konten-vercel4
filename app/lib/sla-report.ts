@@ -19,6 +19,8 @@ import {
   statusTayangKonten,
 } from '@/lib/sla';
 import { TahapDb, getPicOptions, getTahapRows } from '@/lib/sla-db';
+import { notifikasiPause } from '@/lib/pause';
+import { getPauseRows } from '@/lib/pause-db';
 
 type KontenLoaded = {
   id: number;
@@ -33,6 +35,7 @@ type KontenLoaded = {
   current_attempt: number;
   kelebihan_tayang_menit: number | null;
   perlu_plot_ulang: boolean;
+  sedang_pause: boolean;
   pics: string[];
   tahap: TahapDb[];
 };
@@ -44,7 +47,7 @@ async function loadKonten(): Promise<KontenLoaded[]> {
   const rows = await query<Record<string, unknown>>(
     `SELECT k.id, k.judul, k.workflow_status, k.jam_tayang, k.tanggal_tayang::text AS tanggal_tayang,
             k.tanggal_produksi::text AS tanggal_produksi, j.nama AS jenis_konten_nama, b.bobot,
-            k.plotted_at, k.current_attempt, k.kelebihan_tayang_menit, k.perlu_plot_ulang,
+            k.plotted_at, k.current_attempt, k.kelebihan_tayang_menit, k.perlu_plot_ulang, k.sedang_pause,
             COALESCE((SELECT ARRAY_AGG(p.nama ORDER BY p.nama) FROM konten_pic kp JOIN master_pic p ON p.id = kp.pic_id
                       WHERE kp.konten_id = k.id), ARRAY[]::text[]) AS pics
      FROM konten k
@@ -68,6 +71,7 @@ async function loadKonten(): Promise<KontenLoaded[]> {
       current_attempt: r.current_attempt as number,
       kelebihan_tayang_menit: (r.kelebihan_tayang_menit as number | null) ?? null,
       perlu_plot_ulang: r.perlu_plot_ulang as boolean,
+      sedang_pause: !!r.sedang_pause,
       pics: (r.pics as string[]) ?? [],
       tahap: r.plotted_at ? await getTahapRows(r.id as number) : [],
     });
@@ -207,7 +211,8 @@ function tahapOverOf(k: KontenLoaded, now: Date): TahapOver[] {
   for (const t of k.tahap) {
     if (t.selesai_at) {
       if (t.hasil === 'over' && (t.over_menit ?? 0) > 0) out.push({ tahap: t.tahap, label: TAHAP_LABEL[t.tahap], attempt: t.attempt, over_menit: t.over_menit ?? 0, berjalan: false });
-    } else if (t.tersedia_at && t.batas_at && now > t.batas_at) {
+    } else if (t.tersedia_at && t.batas_at && now > t.batas_at && !(k.sedang_pause && (t.tahap === 'produksi' || t.tahap === 'revisi'))) {
+      // konten yang sedang dijeda (Pause) tidak dihitung Over pada produksi/revisi
       out.push({ tahap: t.tahap, label: TAHAP_LABEL[t.tahap], attempt: t.attempt, over_menit: Math.ceil(diffMinutes(now, t.batas_at)), berjalan: true });
     }
   }
@@ -470,11 +475,11 @@ export async function buildNotifications(userId: number, now: Date, config?: Not
         push({ id: `${k.id}-tugas`, level: 'info', konten_id: k.id, title: `Tugas baru: ${k.judul}`,
           detail: `Batas produksi ${fmtJam(aktif.batas_at)}. Tekan Mulai saat mengerjakan.` });
       }
-      if ((status === 'to_do' || status === 'on_progress') && aktif?.tahap === 'produksi' && rem !== null) {
+      if ((status === 'to_do' || status === 'on_progress') && aktif?.tahap === 'produksi' && rem !== null && !k.sedang_pause) {
         if (rem <= 0) push({ id: `${k.id}-prod-late`, level: 'danger', konten_id: k.id, title: `Over ${fmtDurasi(-rem)}: ${k.judul}`, detail: `Batas produksi ${fmtJam(aktif.batas_at)} sudah lewat.` });
         else if (reminderDue(notifConfig, 'produksi', rem)) push({ id: `${k.id}-prod-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: `Batas produksi ${fmtJam(aktif.batas_at)}.` });
       }
-      if (status.startsWith('rejected_') && aktif?.tahap === 'revisi' && rem !== null) {
+      if (status.startsWith('rejected_') && aktif?.tahap === 'revisi' && rem !== null && !k.sedang_pause) {
         push({ id: `${k.id}-revisi`, level: rem <= 0 ? 'danger' : 'warning', konten_id: k.id,
           title: rem <= 0 ? `Revisi Over ${fmtDurasi(-rem)}: ${k.judul}` : `Revisi masuk (${aktif.tingkat_revisi ?? '-'}): ${k.judul}`,
           detail: `Batas revisi ${fmtJam(aktif.batas_at)} (${fmtDurasi(aktif.durasi_menit)}).` });
@@ -535,6 +540,20 @@ export async function buildNotifications(userId: number, now: Date, config?: Not
       }
     }
   }
+
+  // Pause: permintaan masuk untuk approver, hasil untuk PIC, dan peringatan belum Resume pukul 16:00
+  const pauseRows = await getPauseRows(`p.status IN ('pending_head_multimedia', 'pending_manager_smbd', 'disetujui', 'ditolak')`).catch(err => {
+    if (/konten_pause.*does not exist/i.test(err instanceof Error ? err.message : String(err))) return [];
+    throw err;
+  });
+  out.push(...notifikasiPause({
+    userId, role, now,
+    pauses: pauseRows.map(p => ({
+      id: p.id, konten_id: p.konten_id, judul: all.find(k => k.id === p.konten_id)?.judul ?? '', status: p.status, alasan: p.alasan,
+      picUserId: p.pic_user_id, picNama: p.pic_nama, diajukanAt: p.diajukan_at, disetujuiAt: p.disetujui_at,
+      keputusan: p.keputusan.map(x => ({ role: x.role, keputusan: x.keputusan, alasan: x.alasan, approverNama: x.approver_nama, diputuskanAt: x.diputuskan_at })),
+    })),
+  }));
 
   // jangan duplikat id
   const seen = new Set<string>();

@@ -9,7 +9,7 @@ import { StatusTayangChip, type Tayang, type TahapTerlambat } from '../component
 import { useClockRefresh } from '@/lib/use-clock-refresh';
 import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
 import { wibDayAsLocal } from '@/lib/sim-now';
-import { RequestTypeBadge, RequestDetails } from './request-types';
+import { RequestTypeBadge, RequestDetails, type PauseRequestItem } from './request-types';
 
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -32,7 +32,10 @@ type KontenItem = {
   jam_tayang: string | null;
   current_attempt: number | null;
   tahap_aktif: { tahap: string; attempt: number; tersedia_at: string; batas_at: string | null; durasi_menit: number } | null;
+  pause?: PauseRequestItem; // terisi bila baris ini permintaan Pause
 };
+
+type PauseApi = PauseRequestItem & { konten_id: number };
 
 type FilterState = {
   tanggalDari: string; tanggalSampai: string;
@@ -170,6 +173,8 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 export default function ApprovalPage() {
   const [list, setList] = useState<KontenItem[]>([]);
+  const [pauseList, setPauseList] = useState<PauseApi[]>([]);
+  const [pauseError, setPauseError] = useState('');
   const [role, setRole] = useState('');
   const [userId, setUserId] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -188,6 +193,7 @@ export default function ApprovalPage() {
     setUserId(uid);
     setRole(USER_MAP[uid] ?? '');
     fetch('/api/konten').then(r => r.json()).then(setList);
+    fetch('/api/pause', { cache: 'no-store' }).then(r => (r.ok ? r.json() : [])).then(setPauseList).catch(() => setPauseList([]));
     fetch('/api/sla/monitoring', { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then((m: { konten: { id: number; status_tayang: Tayang; tahap_over: TahapTerlambat[] }[] } | null) => {
@@ -214,7 +220,31 @@ export default function ApprovalPage() {
 
   const validStatuses = approvalTab === 'semua-proses' ? ALL_PROSES_STATUSES : (ROLE_STATUSES[role] ?? []);
   const safeList = Array.isArray(list) ? list : [];
-  const displayTasks = safeList.filter(k => validStatuses.includes(k.workflow_status));
+  const kontenTasks = safeList.filter(k => validStatuses.includes(k.workflow_status));
+  // Permintaan Pause: Head Multimedia melihat tahap 1, Manager BDSM tahap 2; "Semua Proses" melihat semuanya.
+  const pauseStageStatus = role === 'head_multimedia' ? 'pending_head_multimedia' : role === 'manager_smbd' ? 'pending_manager_smbd' : '';
+  const pauseTasks: KontenItem[] = (Array.isArray(pauseList) ? pauseList : [])
+    .filter(p => approvalTab === 'semua-proses' || p.status === pauseStageStatus)
+    .flatMap(p => {
+      const k = safeList.find(x => x.id === p.konten_id);
+      return k ? [{ ...k, pause: p }] : [];
+    });
+  const displayTasks = [...pauseTasks, ...kontenTasks];
+
+  async function keputusanPause(pauseId: number, action: 'approve' | 'reject') {
+    let alasan = '';
+    if (action === 'reject') {
+      alasan = window.prompt('Alasan menolak Pause (opsional):') ?? '';
+    }
+    setPauseError('');
+    const res = await fetch(`/api/pause/${pauseId}/keputusan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, alasan, user_id: userId }),
+    });
+    if (!res.ok) setPauseError((await res.json()).error ?? 'Gagal menyimpan keputusan');
+    loadData(userId);
+  }
 
   const filteredTasks = displayTasks.filter(k => {
     const f = appliedFilter;
@@ -286,6 +316,8 @@ export default function ApprovalPage() {
               : 'Tidak ada konten menunggu approval'}
         </p>
       </div>
+
+      {pauseError && <p className="mb-4 text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{pauseError}</p>}
 
       {/* Tab: Tugas Saya / Semua Proses */}
       <div className="flex gap-1.5 mb-5">
@@ -442,9 +474,9 @@ export default function ApprovalPage() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pagedTasks.map((k, idx) => (
-                <tr key={k.id} className="hover:bg-slate-50 transition-colors">
+                <tr key={`${k.id}-${k.pause?.id ?? 'a'}`} className="hover:bg-slate-50 transition-colors">
                   <td className="px-4 py-3.5 text-slate-400 text-xs">{(safePage - 1) * pageSize + idx + 1}</td>
-                  <td className="px-4 py-3.5"><RequestTypeBadge type="approval_konten" /></td>
+                  <td className="px-4 py-3.5"><RequestTypeBadge type={k.pause ? 'pause' : 'approval_konten'} /></td>
                   <td className="px-4 py-3.5 text-slate-400 text-xs font-mono whitespace-nowrap">
                     {formatKontenKode(k)}
                     {(k.current_attempt ?? 1) > 1 && (
@@ -467,7 +499,7 @@ export default function ApprovalPage() {
                   <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatPicLabel(k.pic_name)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasiStr(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
-                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap tabular-nums">{k.tahap_aktif?.batas_at ? (
+                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap tabular-nums">{k.tahap_aktif?.batas_at && !k.pause ? (
                     <>
                       {fmtJam(k.tahap_aktif.batas_at)}
                       <span className="block text-xs text-slate-400">{wibDateStr(new Date(k.tahap_aktif.batas_at)).split('-').reverse().join('-')}</span>
@@ -475,7 +507,7 @@ export default function ApprovalPage() {
                   ) : '-'}</td>
                   <td className="px-4 py-3.5 whitespace-nowrap tabular-nums">
                     {(() => {
-                      if (!k.tahap_aktif?.batas_at || !nowIso) return <span className="text-slate-400">-</span>;
+                      if (!k.tahap_aktif?.batas_at || !nowIso || k.pause) return <span className="text-slate-400">-</span>;
                       const sisa = diffMinutes(new Date(k.tahap_aktif.batas_at), new Date(nowIso));
                       return sisa >= 0
                         ? <span className={sisa <= 5 ? 'text-amber-600 font-semibold' : 'text-slate-600'}>{fmtDurasi(sisa)}</span>
@@ -485,11 +517,19 @@ export default function ApprovalPage() {
                   <td className="px-4 py-3.5">
                     {tayangMap[k.id] ? <StatusTayangChip chip={tayangMap[k.id].status_tayang} /> : <span className="text-slate-400">-</span>}
                   </td>
-                  <td className="px-4 py-3.5 text-slate-600"><RequestDetails type="approval_konten" item={k} /></td>
+                  <td className="px-4 py-3.5 text-slate-600"><RequestDetails type={k.pause ? 'pause' : 'approval_konten'} item={k.pause ?? k} /></td>
                   {approvalTab === 'semua-proses' && (
                     <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
                   )}
-                  <td className="px-4 py-3.5 text-right">
+                  <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                    {k.pause && k.pause.status === pauseStageStatus && (
+                      <>
+                        <button onClick={() => keputusanPause(k.pause!.id, 'approve')}
+                          className="mr-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer">Setujui</button>
+                        <button onClick={() => keputusanPause(k.pause!.id, 'reject')}
+                          className="mr-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer">Tolak</button>
+                      </>
+                    )}
                     <Link
                       href={`/konten/${k.id}`}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"

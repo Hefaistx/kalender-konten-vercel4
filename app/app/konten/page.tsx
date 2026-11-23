@@ -17,6 +17,7 @@ type Konten = {
   tanggal_produksi: string | null;
   plotted_at: string | null;
   kategori?: string;
+  sedang_pause?: boolean;
   bobot: string | null;
   produksi_durasi_menit: number | null;
   produksi_rencana: { rencana_mulai: string | null; rencana_selesai: string | null } | null;
@@ -1182,6 +1183,14 @@ export default function KontenPage() {
                   const t = k.tahap_aktif && k.tahap_aktif.batas_at && !['done', 'cancelled', 'taken_down'].includes(k.workflow_status) ? k.tahap_aktif : null;
                   if (!t) return <td className="px-4 py-3.5 text-slate-400">-</td>;
                   const label = TAHAP_LABEL[t.tahap as TahapKode] ?? t.tahap;
+                  if (k.sedang_pause && (t.tahap === 'produksi' || t.tahap === 'revisi')) {
+                    return (
+                      <td className="px-4 py-3.5 tabular-nums min-w-[200px]">
+                        <span className="text-amber-600 font-semibold">Dijeda (Pause)</span>
+                        <span className="block text-xs text-slate-400 max-w-[220px]">{label} · waktu dibekukan</span>
+                      </td>
+                    );
+                  }
                   const tgl = (iso: string) => wibDateStr(new Date(iso)).split('-').reverse().join('-');
                   const nowMs = nowIso ? new Date(nowIso).getTime() : null;
                   // jadwal upload belum dibuka: hitung mundur belum berjalan

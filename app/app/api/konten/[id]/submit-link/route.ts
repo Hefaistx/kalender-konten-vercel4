@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
-import { aktifRow, closeTahap, getKonten, getKontenPics, getTahapRows, makeAvailable } from '@/lib/sla-db';
+import { batalkanPauseTerbuka } from '@/lib/pause-db';
+import { aktifRow,closeTahap, getKonten, getKontenPics, getTahapRows, makeAvailable } from '@/lib/sla-db';
 
 const SUBMITTABLE_STATUSES = new Set([
   'on_progress', 'rejected_head_multimedia', 'rejected_head_dm', 'rejected_manager_smbd',
@@ -48,6 +49,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     const now = await simNow();
+
+    if (!PENDING_STATUSES.has(status)) {
+      // Pause: konten yang sedang dijeda harus di-Resume dulu; permintaan Pause yang belum diputuskan gugur.
+      const paused = await query<{ sedang_pause: boolean }>(`SELECT sedang_pause FROM konten WHERE id = $1`, [konten.id]);
+      if (paused[0]?.sedang_pause) {
+        return NextResponse.json({ error: 'Konten sedang dijeda (Pause). Lanjutkan (Resume) dulu sebelum submit link.' }, { status: 400 });
+      }
+      await batalkanPauseTerbuka(konten.id);
+    }
 
     if (PENDING_STATUSES.has(status)) {
       // Masih menunggu review (belum ada keputusan) -> edit link di tempat, tidak menambah percobaan baru.
