@@ -1,11 +1,14 @@
+import { JENIS_NOTIFIKASI_LABEL } from '@/lib/notif-config';
+
 // Konfigurasi tampilan tiga master durasi (dipakai halaman daftar, detail, tambah, dan edit).
 
-export type MasterKind = 'waktu-tahapan' | 'bobot-task' | 'durasi-revisi';
+export type MasterKind = 'waktu-tahapan' | 'bobot-task' | 'durasi-revisi' | 'waktu-notifikasi';
 
 export const MASTER_TABS: { kind: MasterKind; label: string }[] = [
   { kind: 'waktu-tahapan', label: 'Waktu Approval' },
   { kind: 'bobot-task', label: 'Bobot Task' },
   { kind: 'durasi-revisi', label: 'Durasi Revisi' },
+  { kind: 'waktu-notifikasi', label: 'Waktu Notifikasi' },
 ];
 
 export const MASTER_INFO: Record<MasterKind, { title: string; singular: string; desc: string }> = {
@@ -23,6 +26,11 @@ export const MASTER_INFO: Record<MasterKind, { title: string; singular: string; 
     title: 'Master Durasi Revisi',
     singular: 'Durasi Revisi',
     desc: 'Durasi revisi menurut tingkat revisi (Minor atau Major) dan jenis konten. Dipilih approver saat reject.',
+  },
+  'waktu-notifikasi': {
+    title: 'Master Waktu Notifikasi',
+    singular: 'Waktu Notifikasi',
+    desc: 'Tiga pengingat tetap: Deadline Produksi, Batas Approval, dan Batas Unggah Sosmed. Atur berapa menit sebelum batas pengingat muncul dan aktifkan atau nonaktifkan. Pengingat tidak bisa ditambah atau dihapus.',
   },
 };
 
@@ -51,11 +59,17 @@ export type MasterRow = {
   jenis_konten_id?: number;
   jenis_konten_nama?: string;
   durasi_menit: number;
+  jenis?: string;
+  menit_sebelum?: number;
+  aktif?: boolean;
   created_by?: string | null;
   created_at?: string | null;
   updated_by?: string | null;
   updated_at?: string | null;
 };
+
+/** Master dengan baris tetap: hanya bisa diedit. */
+export const isEditOnly = (kind: MasterKind) => kind === 'waktu-notifikasi';
 
 export function isMasterKind(v: string): v is MasterKind {
   return MASTER_TABS.some(t => t.kind === v);
@@ -64,6 +78,7 @@ export function isMasterKind(v: string): v is MasterKind {
 /** Judul baris untuk konfirmasi hapus dan halaman detail. */
 export function rowTitle(kind: MasterKind, r: MasterRow): string {
   if (kind === 'waktu-tahapan') return TAHAPAN_LABEL[r.tahapan ?? ''] ?? r.tahapan ?? '-';
+  if (kind === 'waktu-notifikasi') return JENIS_NOTIFIKASI_LABEL[r.jenis as keyof typeof JENIS_NOTIFIKASI_LABEL] ?? r.jenis ?? '-';
   if (kind === 'bobot-task') return `${r.jenis_konten_nama ?? '-'} · ${BOBOT_LABEL[r.bobot ?? ''] ?? r.bobot}`;
   return `${r.jenis_konten_nama ?? '-'} · ${r.tingkat}`;
 }

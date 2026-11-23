@@ -179,3 +179,18 @@ CREATE TABLE IF NOT EXISTS master_sla_riwayat (
   waktu      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS master_sla_riwayat_idx ON master_sla_riwayat (kind, record_id, waktu DESC);
+
+-- 11. Master Waktu Notifikasi: tiga pengingat tetap (tanpa tambah/hapus), menit sebelum batas dan saklar aktif.
+CREATE TABLE IF NOT EXISTS master_waktu_notifikasi (
+  id            SERIAL PRIMARY KEY,
+  jenis         VARCHAR(20) NOT NULL UNIQUE CHECK (jenis IN ('produksi', 'approval', 'unggah')),
+  menit_sebelum INT NOT NULL CHECK (menit_sebelum > 0),
+  aktif         BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_by    VARCHAR(100),
+  updated_at    TIMESTAMPTZ DEFAULT NOW()
+);
+INSERT INTO master_waktu_notifikasi (jenis, menit_sebelum, aktif, updated_by) VALUES
+  ('produksi', 15, TRUE, 'Sistem'),
+  ('approval',  5, TRUE, 'Sistem'),
+  ('unggah',    5, TRUE, 'Sistem')
+ON CONFLICT (jenis) DO NOTHING;

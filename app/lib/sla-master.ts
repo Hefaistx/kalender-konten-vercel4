@@ -1,11 +1,16 @@
 import { query } from '@/lib/db';
 import { getUser } from '@/lib/sla-db';
+import { JENIS_NOTIFIKASI_LABEL, JenisNotifikasi } from '@/lib/notif-config';
 
 // Tiga master durasi: Waktu Approval, Bobot Task, Durasi Revisi. Dikelola Head dan Manager BDSM.
 
-export type MasterKind = 'waktu-tahapan' | 'bobot-task' | 'durasi-revisi';
+export type MasterKind = 'waktu-tahapan' | 'bobot-task' | 'durasi-revisi' | 'waktu-notifikasi';
 
-export const MASTER_KINDS: MasterKind[] = ['waktu-tahapan', 'bobot-task', 'durasi-revisi'];
+export const MASTER_KINDS: MasterKind[] = ['waktu-tahapan', 'bobot-task', 'durasi-revisi', 'waktu-notifikasi'];
+
+/** Master dengan baris tetap: hanya bisa diedit, tidak ada tambah atau hapus. */
+export const EDIT_ONLY_KINDS: MasterKind[] = ['waktu-notifikasi'];
+export const isEditOnly = (kind: MasterKind) => EDIT_ONLY_KINDS.includes(kind);
 
 export const TAHAPAN_OPTIONS: { value: string; label: string }[] = [
   { value: 'head_multimedia', label: 'Head Multimedia' },
@@ -30,6 +35,12 @@ export async function authorizeMaster(userId: unknown): Promise<{ ok: true; name
 }
 
 export async function listMaster(kind: MasterKind): Promise<unknown[]> {
+  if (kind === 'waktu-notifikasi') {
+    return query(
+      `SELECT id, jenis, menit_sebelum, aktif, updated_by, updated_at FROM master_waktu_notifikasi
+       ORDER BY CASE jenis WHEN 'produksi' THEN 1 WHEN 'approval' THEN 2 ELSE 3 END`
+    );
+  }
   if (kind === 'waktu-tahapan') {
     return query(
       `SELECT id, tahapan, durasi_menit, updated_by, updated_at FROM master_waktu_tahapan
@@ -72,10 +83,17 @@ export const TINGKAT_REVISI = ['Minor', 'Major'];
 export type Perubahan = { field: string; dari: string | null; ke: string | null };
 export type Riwayat = { id: number; aksi: 'dibuat' | 'diubah' | 'dihapus'; perubahan: Perubahan[]; oleh: string | null; waktu: string };
 
-type MasterRowLite = { tahapan?: string; bobot?: string; tingkat?: string; jenis_konten_nama?: string; durasi_menit: number };
+type MasterRowLite = { tahapan?: string; bobot?: string; tingkat?: string; jenis_konten_nama?: string; durasi_menit: number; jenis?: string; menit_sebelum?: number; aktif?: boolean };
 
 /** Nilai yang ditampilkan pada riwayat, per jenis master. */
 function tampilan(kind: MasterKind, r: MasterRowLite): Record<string, string> {
+  if (kind === 'waktu-notifikasi') {
+    return {
+      Pengingat: JENIS_NOTIFIKASI_LABEL[r.jenis as JenisNotifikasi] ?? r.jenis ?? '-',
+      'Menit sebelum batas': `${r.menit_sebelum} menit`,
+      Status: r.aktif ? 'Aktif' : 'Nonaktif',
+    };
+  }
   const durasi = `${r.durasi_menit} menit`;
   const cap = (v?: string) => (v ? v.charAt(0).toUpperCase() + v.slice(1) : '-');
   if (kind === 'waktu-tahapan') {
@@ -128,6 +146,19 @@ export async function saveMaster(kind: MasterKind, body: Body, actor: string, id
 
 /** Validasi + simpan. Mengembalikan pesan error (string) atau baris hasil. */
 async function simpan(kind: MasterKind, body: Body, actor: string, id?: number): Promise<{ error: string } | { row: unknown }> {
+  if (kind === 'waktu-notifikasi') {
+    if (!id) return { error: 'Pengingat bersifat tetap dan tidak bisa ditambah' };
+    const raw = typeof body.menit_sebelum === 'string' ? body.menit_sebelum.trim() : body.menit_sebelum;
+    const menit = raw === '' || raw === null || raw === undefined ? NaN : Number(raw);
+    if (!Number.isInteger(menit) || menit <= 0) return { error: 'Menit sebelum batas wajib diisi bilangan bulat lebih dari 0' };
+    if (typeof body.aktif !== 'boolean') return { error: 'Status aktif wajib dipilih' };
+    const rows = await query(
+      `UPDATE master_waktu_notifikasi SET menit_sebelum = $1, aktif = $2, updated_by = $3, updated_at = NOW() WHERE id = $4 RETURNING *`,
+      [menit, body.aktif, actor, id]
+    );
+    if (!rows.length) return { error: 'Data tidak ditemukan' };
+    return { row: rows[0] };
+  }
   const durasi = durasiOf(body);
   if (typeof durasi === 'string') return { error: durasi };
 
@@ -193,6 +224,7 @@ async function simpan(kind: MasterKind, body: Body, actor: string, id?: number):
 }
 
 export async function deleteMaster(kind: MasterKind, id: number, actor: string): Promise<boolean> {
+  if (isEditOnly(kind)) return false;
   const table = kind === 'waktu-tahapan' ? 'master_waktu_tahapan' : kind === 'bobot-task' ? 'master_bobot_task' : 'master_durasi_revisi';
   const sebelum = (await getMaster(kind, id)) as MasterRowLite | null;
   const rows = await query(`DELETE FROM ${table} WHERE id = $1 RETURNING id`, [id]);
