@@ -65,7 +65,7 @@ export default function MasterSlaDetailPage() {
         </div>
       </div>
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 grid grid-cols-2 gap-x-8 gap-y-4">
-        {kind === 'waktu-tahapan' && <Item label="Tahapan" value={TAHAPAN_LABEL[row.tahapan ?? ''] ?? row.tahapan ?? ''} />}
+        {kind === 'waktu-tahapan' && <Item label="Tahap Approval" value={TAHAPAN_LABEL[row.tahapan ?? ''] ?? row.tahapan ?? ''} />}
         {kind === 'waktu-tahapan' && <Item label="Kategori" value={KATEGORI_TAHAPAN[row.tahapan ?? '']?.label ?? '-'} />}
         {kind !== 'waktu-tahapan' && <Item label="Jenis Konten" value={row.jenis_konten_nama ?? ''} />}
         {kind === 'bobot-task' && <Item label="Bobot" value={BOBOT_LABEL[row.bobot ?? ''] ?? row.bobot ?? ''} />}

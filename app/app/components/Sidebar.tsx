@@ -10,7 +10,7 @@ const USERS = [
   { id: 1, name: 'Anggri Nugroho',  label: 'Tim Multimedia',        initials: 'AG', color: 'bg-blue-500' },
   { id: 2, name: 'Rahmat',          label: 'Tim Sosmed',            initials: 'RH', color: 'bg-emerald-500' },
   { id: 3, name: 'Arif Hendrawan',  label: 'Tim Multimedia',        initials: 'AH', color: 'bg-violet-500' },
-  { id: 4, name: 'Fadli Hartanto',     label: 'Manager SMBD',          initials: 'FH', color: 'bg-amber-500' },
+  { id: 4, name: 'Fadli Hartanto',     label: 'Manager BDSM',          initials: 'FH', color: 'bg-amber-500' },
   { id: 5, name: 'Ridlo S. Nugroho',   label: 'Head Multimedia',       initials: 'RN', color: 'bg-rose-500' },
   { id: 6, name: 'Saskia Ekky',        label: 'Head Digital Marketing', initials: 'SE', color: 'bg-cyan-600' },
   { id: 7, name: 'Ikhlash Agus Saputro', label: 'Tim Multimedia',        initials: 'IK', color: 'bg-teal-500' },
@@ -126,7 +126,7 @@ export default function Sidebar() {
     },
   ];
 
-  // Menu Kalender Konten: Kalender Konten, Daftar Konten, Approval (Head dan Manager SMBD), dan Timeline Produksi
+  // Menu Kalender Konten: Kalender Konten, Daftar Konten, Approval (Head dan Manager BDSM), dan Timeline Produksi
   const kalenderItems: SubMenu[] = [
     { label: 'Kalender Konten', href: '/kalender', active: pathname.startsWith('/kalender') },
     { label: 'Daftar Konten', href: '/konten', active: pathname.startsWith('/konten') },
@@ -136,12 +136,12 @@ export default function Sidebar() {
   const inKalender = kalenderItems.some(i => i.active);
   const kalenderOpen = kalenderManual ?? inKalender;
 
-  // Menu Master: sub menu Setting Akun (semua user) dan Service Level (Head dan Manager SMBD)
+  // Menu Master: sub menu Setting Akun (semua user) dan Master Waktu Approval (Head dan Manager BDSM)
   const inSla = pathname.startsWith('/master/sla');
   const inMaster = pathname.startsWith('/master');
   const masterItems = [
     { label: 'Setting Akun', href: '/master/akun', active: inMaster && !inSla },
-    ...(isApprover ? [{ label: 'Service Level', href: '/master/sla/waktu-tahapan', active: inSla }] : []),
+    ...(isApprover ? [{ label: 'Master Waktu Approval', href: '/master/sla/waktu-tahapan', active: inSla }] : []),
   ];
   const masterOpen = masterManual ?? inMaster;
 

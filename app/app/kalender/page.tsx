@@ -483,12 +483,12 @@ export default function KalenderPage() {
                 ['waiting_publish', 'Waiting Publish'],
                 ['pending_head_multimedia', 'Pending Head Multimedia'],
                 ['pending_head_dm', 'Pending Head Digital Marketing'],
-                ['pending_manager_smbd', 'Pending Manager SMBD'],
+                ['pending_manager_smbd', 'Pending Manager BDSM'],
                 ['done', 'Done'],
                 ['cancelled', 'Cancelled'],
                 ['rejected_head_multimedia', 'Rejected - Head Multimedia'],
                 ['rejected_head_dm', 'Rejected - Head Digital Marketing'],
-                ['rejected_manager_smbd', 'Rejected - Manager SMBD'],
+                ['rejected_manager_smbd', 'Rejected - Manager BDSM'],
                 ['taken_down', 'Taken Down'],
               ];
               const statusCounts = STATUS_LABELS.map(([key, label]) => ({

@@ -13,7 +13,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const userRole = (userRows[0] as { role: string }).role;
 
     if (!['head_multimedia', 'head_dm', 'manager_smbd'].includes(userRole)) {
-      return NextResponse.json({ error: 'Hanya Head Multimedia, Head Digital Marketing, atau Manager SMBD yang dapat melakukan takedown' }, { status: 403 });
+      return NextResponse.json({ error: 'Hanya Head Multimedia, Head Digital Marketing, atau Manager BDSM yang dapat melakukan takedown' }, { status: 403 });
     }
 
     const rows = await query(`SELECT workflow_status FROM konten WHERE id=$1`, [id]);

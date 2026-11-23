@@ -262,7 +262,7 @@ export default function ApprovalPage() {
           </svg>
         </div>
         <p className="font-semibold text-slate-700">Akses Ditolak</p>
-        <p className="text-sm text-slate-400 mt-1">Halaman ini hanya untuk Head Multimedia, Head Digital Marketing, dan Manager SMBD.</p>
+        <p className="text-sm text-slate-400 mt-1">Halaman ini hanya untuk Head Multimedia, Head Digital Marketing, dan Manager BDSM.</p>
       </div>
     );
   }
@@ -442,7 +442,7 @@ export default function ApprovalPage() {
                     )}
                     {(tayangMap[k.id]?.tahap_over ?? []).filter(o => o.tahap === 'produksi' || o.tahap === 'revisi').map((o, i) => (
                       <span key={i} className="mt-1 flex w-fit items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 font-sans whitespace-nowrap">
-                        {o.tahap === 'produksi' ? 'Produksi' : 'Revisi'} terlambat {fmtDurasi(o.over_menit)}
+                        {o.tahap === 'produksi' ? 'Produksi' : 'Revisi'} Over {fmtDurasi(o.over_menit)}
                       </span>
                     ))}
                   </td>
@@ -469,7 +469,7 @@ export default function ApprovalPage() {
                       const sisa = diffMinutes(new Date(k.tahap_aktif.batas_at), new Date(nowIso));
                       return sisa >= 0
                         ? <span className={sisa <= 5 ? 'text-amber-600 font-semibold' : 'text-slate-600'}>{fmtDurasi(sisa)}</span>
-                        : <span className="text-red-600 font-semibold">Terlambat {fmtDurasi(-sisa)}</span>;
+                        : <span className="text-red-600 font-semibold">Over {fmtDurasi(-sisa)}</span>;
                     })()}
                   </td>
                   <td className="px-4 py-3.5">

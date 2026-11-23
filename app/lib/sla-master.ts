@@ -1,7 +1,7 @@
 import { query } from '@/lib/db';
 import { getUser } from '@/lib/sla-db';
 
-// Tiga master durasi: Waktu Tahapan, Bobot Task, Durasi Revisi. Dikelola Head dan Manager SMBD.
+// Tiga master durasi: Waktu Approval, Bobot Task, Durasi Revisi. Dikelola Head dan Manager BDSM.
 
 export type MasterKind = 'waktu-tahapan' | 'bobot-task' | 'durasi-revisi';
 
@@ -10,7 +10,7 @@ export const MASTER_KINDS: MasterKind[] = ['waktu-tahapan', 'bobot-task', 'duras
 export const TAHAPAN_OPTIONS: { value: string; label: string }[] = [
   { value: 'head_multimedia', label: 'Head Multimedia' },
   { value: 'head_dm', label: 'Head Digital Marketing' },
-  { value: 'manager_smbd', label: 'Manager SMBD' },
+  { value: 'manager_smbd', label: 'Manager BDSM' },
   { value: 'unggah', label: 'Unggah Link' },
 ];
 
@@ -24,7 +24,7 @@ export async function authorizeMaster(userId: unknown): Promise<{ ok: true; name
   const user = await getUser(userId);
   if (!user) return { ok: false, error: 'User tidak ditemukan', status: 400 };
   if (!MASTER_MANAGER_ROLES.includes(user.role)) {
-    return { ok: false, error: 'Hanya Head dan Manager SMBD yang dapat mengelola master ini', status: 403 };
+    return { ok: false, error: 'Hanya Head dan Manager BDSM yang dapat mengelola master ini', status: 403 };
   }
   return { ok: true, name: user.name };
 }
@@ -79,7 +79,7 @@ function tampilan(kind: MasterKind, r: MasterRowLite): Record<string, string> {
   const durasi = `${r.durasi_menit} menit`;
   const cap = (v?: string) => (v ? v.charAt(0).toUpperCase() + v.slice(1) : '-');
   if (kind === 'waktu-tahapan') {
-    return { Tahapan: TAHAPAN_OPTIONS.find(o => o.value === r.tahapan)?.label ?? r.tahapan ?? '-', Durasi: durasi };
+    return { 'Tahap Approval': TAHAPAN_OPTIONS.find(o => o.value === r.tahapan)?.label ?? r.tahapan ?? '-', Durasi: durasi };
   }
   if (kind === 'bobot-task') return { 'Jenis Konten': r.jenis_konten_nama ?? '-', Bobot: cap(r.bobot), Durasi: durasi };
   return { 'Jenis Konten': r.jenis_konten_nama ?? '-', 'Tingkat Revisi': r.tingkat ?? '-', Durasi: durasi };
@@ -134,7 +134,7 @@ async function simpan(kind: MasterKind, body: Body, actor: string, id?: number):
   try {
     if (kind === 'waktu-tahapan') {
       const tahapan = String(body.tahapan ?? '');
-      if (!TAHAPAN_OPTIONS.some(o => o.value === tahapan)) return { error: 'Tahapan tidak valid' };
+      if (!TAHAPAN_OPTIONS.some(o => o.value === tahapan)) return { error: 'Tahap Approval tidak valid' };
       const rows = id
         ? await query(
             `UPDATE master_waktu_tahapan SET tahapan = $1, durasi_menit = $2, updated_by = $3, updated_at = NOW()

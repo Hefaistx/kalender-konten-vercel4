@@ -50,8 +50,8 @@ const STATUS_OPTIONS = [
   { value: 'rejected_head_multimedia', label: 'Rejected - Head Multimedia' },
   { value: 'pending_head_dm', label: 'Pending Head Digital Marketing' },
   { value: 'rejected_head_dm', label: 'Rejected - Head Digital Marketing' },
-  { value: 'pending_manager_smbd', label: 'Pending Manager SMBD' },
-  { value: 'rejected_manager_smbd', label: 'Rejected - Manager SMBD' },
+  { value: 'pending_manager_smbd', label: 'Pending Manager BDSM' },
+  { value: 'rejected_manager_smbd', label: 'Rejected - Manager BDSM' },
   { value: 'waiting_publish', label: 'Waiting Publish' },
   { value: 'done', label: 'Done' },
   { value: 'cancelled', label: 'Cancelled' },
@@ -89,8 +89,8 @@ const STATUS_LABELS: Record<string, string> = {
   rejected_head_multimedia: 'Rejected - Head Multimedia',
   pending_head_dm: 'Pending Head Digital Marketing',
   rejected_head_dm: 'Rejected - Head Digital Marketing',
-  pending_manager_smbd: 'Pending Manager SMBD',
-  rejected_manager_smbd: 'Rejected - Manager SMBD',
+  pending_manager_smbd: 'Pending Manager BDSM',
+  rejected_manager_smbd: 'Rejected - Manager BDSM',
   waiting_publish: 'Waiting Publish',
   done: 'Done',
   cancelled: 'Cancelled',
@@ -158,20 +158,20 @@ const SUMMARY_STATUS_KEYS = [
   { key: 'on_progress', label: 'On Progress' },
   { key: 'pending_head_multimedia', label: 'Pending Head Multimedia' },
   { key: 'pending_head_dm', label: 'Pending Head Digital Marketing' },
-  { key: 'pending_manager_smbd', label: 'Pending Manager SMBD' },
+  { key: 'pending_manager_smbd', label: 'Pending Manager BDSM' },
   { key: 'waiting_publish', label: 'Waiting Publish' },
   { key: 'done', label: 'Done' },
   { key: 'cancelled', label: 'Cancelled' },
   { key: 'rejected_head_multimedia', label: 'Rejected - Head Multimedia' },
   { key: 'rejected_head_dm', label: 'Rejected - Head Digital Marketing' },
-  { key: 'rejected_manager_smbd', label: 'Rejected - Manager SMBD' },
+  { key: 'rejected_manager_smbd', label: 'Rejected - Manager BDSM' },
 ];
 
 const EXPORTER_NAMES: Record<string, string> = {
   '1': 'Anggri Nugroho - Tim Video',
   '2': 'Rahmat - Tim Sosmed',
   '3': 'Arif Hendrawan - Tim Desain',
-  '4': 'Fadli Hartanto - Manager SMBD',
+  '4': 'Fadli Hartanto - Manager BDSM',
   '5': 'Ridlo S. Nugroho - Head Multimedia',
   '6': 'Saskia Ekky - Head Digital Marketing',
 };
@@ -1195,7 +1195,7 @@ export default function KontenPage() {
                       {sisa === null ? <span className="text-slate-400">-</span>
                         : sisa >= 0
                           ? <span className={sisa <= batasKuning ? 'text-amber-600 font-semibold' : 'text-slate-600'}>{fmtDurasi(sisa)}</span>
-                          : <span className="text-red-600 font-semibold">Terlambat {fmtDurasi(-sisa)}</span>}
+                          : <span className="text-red-600 font-semibold">Over {fmtDurasi(-sisa)}</span>}
                       <span className="block text-xs text-slate-400 max-w-[220px]">{label} · batas {fmtJam(t.batas_at)} {tgl(t.batas_at!)}</span>
                     </td>
                   );

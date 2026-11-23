@@ -84,7 +84,7 @@ const isRevisi = (tingkat: 'minor' | 'major') => (t: TahapDb) => t.tahap === 're
 /** Status tayang konten: hanya soal jam tayang. Tahap yang over dilaporkan terpisah (tahap_over). */
 export type StatusTayang = 'tepat_waktu' | 'terlambat' | 'diperkirakan_terlambat' | 'berjalan';
 
-/** Satu tahap yang terlambat (sudah selesai) milik seorang pelaku, lengkap dengan kontennya untuk popup. */
+/** Satu tahap yang Over (sudah selesai) milik seorang pelaku, lengkap dengan kontennya untuk popup. */
 export type TerlambatItem = {
   konten_id: number; judul: string; jenis_konten_nama: string | null; tanggal_tayang: string;
   tahap: TahapKode; label: string; attempt: number; over_menit: number; berjalan: false;
@@ -351,7 +351,7 @@ const ROLE_TAHAP: Record<string, TahapKode> = { head_multimedia: 'head_multimedi
 /**
  * Rincian di balik angka pada tab Produksi, Approval, dan Publish (per orang, ikut filter periode).
  * Produksi: tiap produksi dan revisi milik PIC. Approval: tiap keputusan (dan yang sedang menunggu) milik approver.
- * Publish: tiap upload milik Staff Sosmed. Jumlah baris selesai sama dengan angka Tepat Waktu + Terlambat di tabnya.
+ * Publish: tiap upload milik Staff Sosmed. Jumlah baris selesai sama dengan angka On-time + Over di tabnya.
  */
 export async function buildMonitoringDetail(now: Date, jenis: DetailJenis, nama: string, periode: PeriodeFilter = {}) {
   const all = await muatKontenPeriode(periode);
@@ -450,12 +450,12 @@ export async function buildNotifications(userId: number, now: Date): Promise<Not
           detail: `Batas produksi ${fmtJam(aktif.batas_at)}. Tekan Mulai saat mengerjakan.` });
       }
       if ((status === 'to_do' || status === 'on_progress') && aktif?.tahap === 'produksi' && rem !== null) {
-        if (rem <= 0) push({ id: `${k.id}-prod-late`, level: 'danger', konten_id: k.id, title: `Terlambat ${fmtDurasi(-rem)}: ${k.judul}`, detail: `Batas produksi ${fmtJam(aktif.batas_at)} sudah lewat.` });
+        if (rem <= 0) push({ id: `${k.id}-prod-late`, level: 'danger', konten_id: k.id, title: `Over ${fmtDurasi(-rem)}: ${k.judul}`, detail: `Batas produksi ${fmtJam(aktif.batas_at)} sudah lewat.` });
         else if (rem <= 15) push({ id: `${k.id}-prod-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: `Batas produksi ${fmtJam(aktif.batas_at)}.` });
       }
       if (status.startsWith('rejected_') && aktif?.tahap === 'revisi' && rem !== null) {
         push({ id: `${k.id}-revisi`, level: rem <= 0 ? 'danger' : 'warning', konten_id: k.id,
-          title: rem <= 0 ? `Revisi terlambat ${fmtDurasi(-rem)}: ${k.judul}` : `Revisi masuk (${aktif.tingkat_revisi ?? '-'}): ${k.judul}`,
+          title: rem <= 0 ? `Revisi Over ${fmtDurasi(-rem)}: ${k.judul}` : `Revisi masuk (${aktif.tingkat_revisi ?? '-'}): ${k.judul}`,
           detail: `Batas revisi ${fmtJam(aktif.batas_at)} (${fmtDurasi(aktif.durasi_menit)}).` });
       }
       if (status === 'waiting_publish') {
@@ -470,7 +470,7 @@ export async function buildNotifications(userId: number, now: Date): Promise<Not
         push({ id: `${k.id}-masuk`, level: attempt > 1 ? 'warning' : 'info', konten_id: k.id,
           title: attempt > 1 ? `Konten revisi masuk: ${k.judul}` : `Konten masuk untuk approval: ${k.judul}`,
           detail: `Batas approval ${fmtJam(aktif.batas_at)}.` });
-        if (rem <= 0) push({ id: `${k.id}-appr-late`, level: 'danger', konten_id: k.id, title: `Approval terlambat ${fmtDurasi(-rem)}: ${k.judul}`, detail: `Batas ${fmtJam(aktif.batas_at)} sudah lewat.` });
+        if (rem <= 0) push({ id: `${k.id}-appr-late`, level: 'danger', konten_id: k.id, title: `Approval Over ${fmtDurasi(-rem)}: ${k.judul}`, detail: `Batas ${fmtJam(aktif.batas_at)} sudah lewat.` });
         else if (rem <= 5) push({ id: `${k.id}-appr-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: `Batas approval ${fmtJam(aktif.batas_at)}.` });
       }
       if (proj?.melewatiJamTayang) {
@@ -493,7 +493,7 @@ export async function buildNotifications(userId: number, now: Date): Promise<Not
           push({ id: `${k.id}-jam`, level: 'info', konten_id: k.id, title: `Konten baru menunggu jam tayang: ${k.judul}`, detail: `Rencana tanggal tayang ${k.tanggal_tayang}.` });
         }
         if (status === 'waiting_publish') {
-          push({ id: `${k.id}-naik`, level: 'info', konten_id: k.id, title: `Disetujui tingkat atasnya: ${k.judul}`, detail: 'Manager SMBD sudah menyetujui.' });
+          push({ id: `${k.id}-naik`, level: 'info', konten_id: k.id, title: `Disetujui tingkat atasnya: ${k.judul}`, detail: 'Manager BDSM sudah menyetujui.' });
         }
       }
     }
@@ -506,7 +506,7 @@ export async function buildNotifications(userId: number, now: Date): Promise<Not
           detail: `Jadwal upload dibuka ${fmtWib(jendela)} (${fmtDurasi(aktif.durasi_menit)} sebelum jam tayang ${fmtWib(k.jam_tayang)}).` });
       } else {
         push({ id: `${k.id}-publish`, level: rem <= 0 ? 'danger' : 'info', konten_id: k.id,
-          title: rem <= 0 ? `Upload terlambat ${fmtDurasi(-rem)}: ${k.judul}` : `Jadwal upload dibuka: ${k.judul}`,
+          title: rem <= 0 ? `Upload Over ${fmtDurasi(-rem)}: ${k.judul}` : `Jadwal upload dibuka: ${k.judul}`,
           detail: `Jam tayang ${fmtJam(k.jam_tayang)}; upload paling lambat ${fmtJam(aktif.batas_at)}.` });
         if (rem > 0 && rem <= 15) {
           push({ id: `${k.id}-publish-rem`, level: 'warning', konten_id: k.id, title: `Pengingat: ${fmtDurasi(rem)} lagi: ${k.judul}`, detail: 'Segera unggah link publikasi.' });

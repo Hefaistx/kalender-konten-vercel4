@@ -40,10 +40,10 @@ function Card({ label, value, cls, active, onClick }: { label: string; value: nu
   );
 }
 
-/** Angka "Terlambat" yang bisa diklik untuk membuka popup daftar konten yang terlambat. */
+/** Angka "Over" yang bisa diklik untuk membuka popup daftar konten yang Over. */
 function AngkaTerlambat({ n, onClick }: { n: number; onClick: () => void }) {
   return n > 0
-    ? <button type="button" onClick={onClick} title="Klik untuk melihat konten yang terlambat" className="text-red-600 font-semibold underline cursor-pointer">{n}</button>
+    ? <button type="button" onClick={onClick} title="Klik untuk melihat konten yang Over" className="text-red-600 font-semibold underline cursor-pointer">{n}</button>
     : <>{n}</>;
 }
 
@@ -102,7 +102,7 @@ type Filter = { bulan: string; tahun: string; pic: string; jenis: string; status
 const NO_FILTER: Filter = { bulan: '', tahun: '', pic: '', jenis: '', status: '', tayang: '', tahapOver: '' };
 const TAHAP_OPSI = [
   ['produksi', 'Produksi'], ['revisi', 'Revisi'], ['head_multimedia', 'Approval Head Multimedia'],
-  ['head_dm', 'Approval Head Digital Marketing'], ['manager_smbd', 'Approval Manager SMBD'], ['unggah', 'Upload Publikasi'],
+  ['head_dm', 'Approval Head Digital Marketing'], ['manager_smbd', 'Approval Manager BDSM'], ['unggah', 'Upload Publikasi'],
 ] as const;
 
 export default function MonitoringPage() {
@@ -162,21 +162,21 @@ export default function MonitoringPage() {
       : k.estimasi_kelebihan_menit ? `±${fmtDurasi(k.estimasi_kelebihan_menit)}` : '-');
     const tabelTab: Record<Tab, { head: string[]; rows: (string | number)[][] }> = {
       konten: {
-        head: ['Konten', 'Kode', 'Jam Tayang', 'PIC', 'Tahap Sekarang', 'Revisi Minor', 'Revisi Major', 'Kelebihan Tayang', 'Status Tayang', 'Tahap Terlambat'],
+        head: ['Konten', 'Kode', 'Jam Tayang', 'PIC', 'Tahap Sekarang', 'Revisi Minor', 'Revisi Major', 'Kelebihan Tayang', 'Status Tayang', 'Tahap Over'],
         rows: rows.map(k => [k.judul, kode(k), `${k.tanggal_tayang} ${fmtJam(k.jam_tayang)}`, k.pics.map(p => formatPicLabel(p)).join(', ') || '-', statusLabel(k.status),
           k.revisi_minor, k.revisi_major, kelebihan(k), CHIP[k.status_tayang].label, k.tahap_over.map(overText).join('; ') || '-']),
       },
       pic: {
-        head: ['PIC', 'Total Task', 'On-progress', 'Tepat Waktu', 'Terlambat', 'Bobot Task Minor', 'Bobot Task Major', 'Revisi Minor', 'Revisi Major'],
+        head: ['PIC', 'Total Task', 'On-progress', 'On-time', 'Over', 'Bobot Task Minor', 'Bobot Task Major', 'Revisi Minor', 'Revisi Major'],
         rows: picRows.map(p => [formatPicLabel(p.nama), p.total_task, p.on_progress, p.tepat_waktu, p.over, p.bobot_minor, p.bobot_major,
           p.revisi_minor, p.revisi_major]),
       },
       approver: {
-        head: ['Approver', 'Peran', 'Keputusan', 'Tepat Waktu', 'Terlambat', 'Lebih Awal', 'Ditolak'],
+        head: ['Approver', 'Peran', 'Keputusan', 'On-time', 'Over', 'Lebih Awal', 'Ditolak'],
         rows: d.per_approver.map(a => [a.nama, a.peran, a.keputusan, a.on_time, a.over, a.lebih_awal, a.reject]),
       },
       sosmed: {
-        head: ['Staff', 'Total Upload', 'Tepat Waktu', 'Terlambat', 'Lebih Awal'],
+        head: ['Staff', 'Total Upload', 'On-time', 'Over', 'Lebih Awal'],
         rows: d.per_uploader.map(u => [u.nama, u.total, u.on_time, u.over, u.lebih_awal]),
       },
     };
@@ -258,12 +258,12 @@ export default function MonitoringPage() {
               options={[{ value: '', label: 'Semua' }, ...(Object.keys(CHIP) as Tayang[]).map(t => ({ value: t, label: CHIP[t].label }))]}
             />
             <SelectField
-              label="Tahap Terlambat"
+              label="Tahap Over"
               value={draft.tahapOver}
               onChange={v => setDraft({ ...draft, tahapOver: v })}
               options={[
-                { value: '', label: 'Semua' }, { value: 'ada', label: 'Ada tahap terlambat' }, { value: 'tidak', label: 'Tidak ada tahap terlambat' },
-                ...TAHAP_OPSI.map(([v, l]) => ({ value: v, label: `Terlambat di ${l}` })),
+                { value: '', label: 'Semua' }, { value: 'ada', label: 'Ada tahap Over' }, { value: 'tidak', label: 'Tidak ada tahap Over' },
+                ...TAHAP_OPSI.map(([v, l]) => ({ value: v, label: `Over di ${l}` })),
               ]}
             />
             <SelectField
@@ -278,9 +278,9 @@ export default function MonitoringPage() {
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <Card label="Total Konten" value={data.konten.length} cls="text-slate-800" active={tab === 'konten' && sla === ''} onClick={() => pickCard('')} />
-        <Card label="Tepat waktu tayang" value={count('tepat_waktu')} cls="text-emerald-600" active={sla === 'tepat_waktu'} onClick={() => pickCard('tepat_waktu')} />
-        <Card label="Terlambat tayang" value={count('terlambat')} cls="text-red-600" active={sla === 'terlambat'} onClick={() => pickCard('terlambat')} />
-        <Card label="Diperkirakan terlambat tayang" value={count('diperkirakan_terlambat')} cls="text-amber-600" active={sla === 'diperkirakan_terlambat'} onClick={() => pickCard('diperkirakan_terlambat')} />
+        <Card label="On-time" value={count('tepat_waktu')} cls="text-emerald-600" active={sla === 'tepat_waktu'} onClick={() => pickCard('tepat_waktu')} />
+        <Card label="Over" value={count('terlambat')} cls="text-red-600" active={sla === 'terlambat'} onClick={() => pickCard('terlambat')} />
+        <Card label="Diperkirakan Over tayang" value={count('diperkirakan_terlambat')} cls="text-amber-600" active={sla === 'diperkirakan_terlambat'} onClick={() => pickCard('diperkirakan_terlambat')} />
         <Card label="Berjalan" value={count('berjalan')} cls="text-blue-600" active={sla === 'berjalan'} onClick={() => pickCard('berjalan')} />
       </div>
 
@@ -288,7 +288,7 @@ export default function MonitoringPage() {
 
       {tab === 'konten' && (
         <Table
-          head={['Konten', 'Jam Tayang', 'PIC', 'Tahap Sekarang', ['Revisi', ['Minor', 'Major']], 'Kelebihan Tayang', 'Status Tayang', 'Tahap Terlambat']}
+          head={['Konten', 'Jam Tayang', 'PIC', 'Tahap Sekarang', ['Revisi', ['Minor', 'Major']], 'Kelebihan Tayang', 'Status Tayang', 'Tahap Over']}
           cols={9}
           empty={rows.length === 0 ? (data.konten.length === 0 ? 'Belum ada konten ber-SLA pada periode ini. Konten masuk ke monitoring setelah diplot.' : 'Tidak ada konten yang cocok dengan filter.') : null}
         >
@@ -334,7 +334,7 @@ export default function MonitoringPage() {
 
       {tab === 'pic' && (
         <Table
-          head={['PIC', 'Total Task', 'On-progress', 'Tepat Waktu', 'Terlambat', ['Bobot Task', ['Minor', 'Major']], ['Revisi', ['Minor', 'Major']], 'Aksi']}
+          head={['PIC', 'Total Task', 'On-progress', 'On-time', 'Over', ['Bobot Task', ['Minor', 'Major']], ['Revisi', ['Minor', 'Major']], 'Aksi']}
           cols={10}
           empty={picRows.length === 0 ? 'Belum ada data pada periode ini.' : null}
         >
@@ -344,7 +344,7 @@ export default function MonitoringPage() {
               <td className="px-3 py-3">{p.total_task}</td>
               <td className="px-3 py-3">{p.on_progress}</td>
               <td className="px-3 py-3 text-emerald-600 font-semibold">{p.tepat_waktu}</td>
-              <td className="px-3 py-3 text-red-600 font-semibold"><AngkaTerlambat n={p.over} onClick={() => setTerlambatPopup({ title: `Terlambat: ${formatPicLabel(p.nama)}`, items: p.terlambat })} /></td>
+              <td className="px-3 py-3 text-red-600 font-semibold"><AngkaTerlambat n={p.over} onClick={() => setTerlambatPopup({ title: `Over: ${formatPicLabel(p.nama)}`, items: p.terlambat })} /></td>
               <td className={`px-3 py-3 text-center ${p.bobot_minor > 0 ? 'text-slate-800 font-semibold' : 'text-slate-400'}`}>{p.bobot_minor}</td>
               <td className={`px-3 py-3 text-center ${p.bobot_major > 0 ? 'text-slate-800 font-semibold' : 'text-slate-400'}`}>{p.bobot_major}</td>
               <td className={`px-3 py-3 text-center ${p.revisi_minor > 0 ? 'text-amber-600 font-semibold' : 'text-slate-400'}`}>{p.revisi_minor}</td>
@@ -357,7 +357,7 @@ export default function MonitoringPage() {
 
       {tab === 'approver' && (
         <Table
-          head={['Approver', 'Keputusan', 'Tepat Waktu', 'Terlambat', 'Lebih Awal', 'Ditolak', 'Aksi']}
+          head={['Approver', 'Keputusan', 'On-time', 'Over', 'Lebih Awal', 'Ditolak', 'Aksi']}
           cols={7}
           empty={data.per_approver.length === 0 ? 'Belum ada keputusan approval pada periode ini.' : null}
         >
@@ -366,7 +366,7 @@ export default function MonitoringPage() {
               <td className="px-3 py-3"><span className="font-medium text-slate-800">{a.nama}</span><span className="block text-xs text-slate-400">{a.peran}</span></td>
               <td className="px-3 py-3">{a.keputusan}</td>
               <td className="px-3 py-3 text-emerald-600 font-semibold">{a.on_time}</td>
-              <td className="px-3 py-3 text-red-600 font-semibold"><AngkaTerlambat n={a.over} onClick={() => setTerlambatPopup({ title: `Terlambat: ${a.nama}`, items: a.terlambat })} /></td>
+              <td className="px-3 py-3 text-red-600 font-semibold"><AngkaTerlambat n={a.over} onClick={() => setTerlambatPopup({ title: `Over: ${a.nama}`, items: a.terlambat })} /></td>
               <td className="px-3 py-3" title="Diputuskan sebelum jadwal approval dibuka">{a.lebih_awal}</td>
               <td className="px-3 py-3">{a.reject}</td>
               <td className="px-3 py-3 text-center"><AksiDetail jenis="approval" nama={a.nama} filter={applied} tab="approver" /></td>
@@ -377,7 +377,7 @@ export default function MonitoringPage() {
 
       {tab === 'sosmed' && (
         <Table
-          head={['Staff', 'Total Upload', 'Tepat Waktu', 'Terlambat', 'Lebih Awal', 'Aksi']}
+          head={['Staff', 'Total Upload', 'On-time', 'Over', 'Lebih Awal', 'Aksi']}
           cols={6}
           empty={data.per_uploader.length === 0 ? 'Belum ada upload pada periode ini.' : null}
         >
@@ -386,7 +386,7 @@ export default function MonitoringPage() {
               <td className="px-3 py-3 font-medium text-slate-800">{u.nama}</td>
               <td className="px-3 py-3">{u.total}</td>
               <td className="px-3 py-3 text-emerald-600 font-semibold">{u.on_time}</td>
-              <td className="px-3 py-3 text-red-600 font-semibold"><AngkaTerlambat n={u.over} onClick={() => setTerlambatPopup({ title: `Terlambat: ${u.nama}`, items: u.terlambat })} /></td>
+              <td className="px-3 py-3 text-red-600 font-semibold"><AngkaTerlambat n={u.over} onClick={() => setTerlambatPopup({ title: `Over: ${u.nama}`, items: u.terlambat })} /></td>
               <td className="px-3 py-3" title="Diunggah sebelum jadwal upload dibuka">{u.lebih_awal}</td>
               <td className="px-3 py-3 text-center"><AksiDetail jenis="publish" nama={u.nama} filter={applied} tab="sosmed" /></td>
             </tr>
@@ -396,10 +396,10 @@ export default function MonitoringPage() {
 
       {overPopup && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOverPopup(null)}>
-          <div role="dialog" aria-label="Tahap terlambat" className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <div role="dialog" aria-label="Tahap Over" className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100">
               <div className="min-w-0">
-                <h2 className="font-semibold text-slate-800">Tahap Terlambat ({overPopup.tahap_over.length})</h2>
+                <h2 className="font-semibold text-slate-800">Tahap Over ({overPopup.tahap_over.length})</h2>
                 <p className="text-xs text-slate-400 truncate">{overPopup.judul} · <span className="font-mono">{formatKontenKode({ id: overPopup.id, jenis_konten_nama: overPopup.jenis_konten_nama, tanggal_tayang: overPopup.tanggal_tayang })}</span></p>
               </div>
               <button type="button" onClick={() => setOverPopup(null)} aria-label="Tutup" className="text-slate-400 hover:text-slate-700 text-xl leading-none cursor-pointer">×</button>
@@ -416,11 +416,11 @@ export default function MonitoringPage() {
 
       {terlambatPopup && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setTerlambatPopup(null)}>
-          <div role="dialog" aria-label="Konten terlambat" className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <div role="dialog" aria-label="Konten Over" className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100">
               <div className="min-w-0">
                 <h2 className="font-semibold text-slate-800 truncate">{terlambatPopup.title}</h2>
-                <p className="text-xs text-slate-400">{terlambatPopup.items.length} tahap terlambat. Klik konten untuk membuka detailnya.</p>
+                <p className="text-xs text-slate-400">{terlambatPopup.items.length} tahap Over. Klik konten untuk membuka detailnya.</p>
               </div>
               <button type="button" onClick={() => setTerlambatPopup(null)} aria-label="Tutup" className="text-slate-400 hover:text-slate-700 text-xl leading-none cursor-pointer">×</button>
             </div>

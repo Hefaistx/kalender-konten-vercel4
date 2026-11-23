@@ -28,8 +28,8 @@ const th = 'px-3 py-2.5 text-xs uppercase tracking-wider font-semibold';
 const mnt = (v: number | null) => (v === null ? '-' : fmtDurasi(v));
 
 function Hasil({ r }: { r: Row }) {
-  if (r.hasil === 'on_time') return <span className="text-emerald-600 font-semibold">Tepat waktu</span>;
-  if (r.hasil === 'over') return <span className="text-red-600 font-semibold">Terlambat {fmtDurasi(r.over_menit)}</span>;
+  if (r.hasil === 'on_time') return <span className="text-emerald-600 font-semibold">On-time</span>;
+  if (r.hasil === 'over') return <span className="text-red-600 font-semibold">Over {fmtDurasi(r.over_menit)}</span>;
   if (r.hasil === 'melewati') return <span className="text-red-600 font-semibold">Melewati batas</span>;
   if (r.hasil === 'berjalan') return <span className="text-blue-600 font-semibold">{r.tahap === 'unggah' ? 'Menunggu' : 'Berjalan'}</span>;
   return <span className="text-slate-400">Belum</span>;
@@ -81,10 +81,10 @@ export default function MonitoringDetailPage({ params }: { params: Promise<{ jen
     if (g && g.k.konten_id === x.konten_id) g.items.push(x); else grup.push({ k: x, items: [x] });
   }
   const kartu: [string, number, string][] = jenis === 'approval'
-    ? [['Keputusan', r.selesai, 'text-slate-800'], ['Tepat Waktu', r.tepat_waktu, 'text-emerald-600'], ['Terlambat', r.terlambat, 'text-red-600'], ['Lebih Awal', r.lebih_awal, 'text-slate-800'], ['Ditolak', r.ditolak, 'text-slate-800']]
+    ? [['Keputusan', r.selesai, 'text-slate-800'], ['On-time', r.tepat_waktu, 'text-emerald-600'], ['Over', r.terlambat, 'text-red-600'], ['Lebih Awal', r.lebih_awal, 'text-slate-800'], ['Ditolak', r.ditolak, 'text-slate-800']]
     : jenis === 'publish'
-      ? [['Total Upload', r.selesai, 'text-slate-800'], ['Tepat Waktu', r.tepat_waktu, 'text-emerald-600'], ['Terlambat', r.terlambat, 'text-red-600'], ['Lebih Awal', r.lebih_awal, 'text-slate-800']]
-      : [['Pekerjaan Selesai', r.selesai, 'text-slate-800'], ['Tepat Waktu', r.tepat_waktu, 'text-emerald-600'], ['Terlambat', r.terlambat, 'text-red-600'], ['Sedang Berjalan', r.menunggu, 'text-blue-600']];
+      ? [['Total Upload', r.selesai, 'text-slate-800'], ['On-time', r.tepat_waktu, 'text-emerald-600'], ['Over', r.terlambat, 'text-red-600'], ['Lebih Awal', r.lebih_awal, 'text-slate-800']]
+      : [['Pekerjaan Selesai', r.selesai, 'text-slate-800'], ['On-time', r.tepat_waktu, 'text-emerald-600'], ['Over', r.terlambat, 'text-red-600'], ['Sedang Berjalan', r.menunggu, 'text-blue-600']];
 
   const head = jenis === 'produksi'
     ? ['#', 'Kode Konten', 'Pekerjaan', 'Bobot', 'Aktual', 'Durasi', 'Batas', 'Hasil']
@@ -190,7 +190,7 @@ export default function MonitoringDetailPage({ params }: { params: Promise<{ jen
       </div>
       <p className="text-xs text-slate-400">
         Jumlah baris selesai sama dengan angka pada tab. {jenis === 'produksi' && 'Produksi dan revisi dihitung sebagai pekerjaan masing-masing. '}
-        {jenis === 'approval' && 'Baris "Menunggu" adalah konten yang sedang menunggu keputusan di tahap ini dan belum masuk hitungan. Keputusan sebelum jadwal approval dibuka ditandai (lebih awal) dan tetap dihitung Tepat waktu. '}
+        {jenis === 'approval' && 'Baris "Menunggu" adalah konten yang sedang menunggu keputusan di tahap ini dan belum masuk hitungan. Keputusan sebelum jadwal approval dibuka ditandai (lebih awal) dan tetap dihitung On-time. '}
         {jenis === 'publish' && 'Waktu upload dihitung sejak jadwal upload dibuka; upload sebelum jadwal upload dibuka ditandai Lebih awal. '}
         Klik judul konten untuk membuka detailnya.
       </p>

@@ -9,7 +9,7 @@ import { useClockRefresh } from '@/lib/use-clock-refresh';
 type Notif = { id: string; level: 'info' | 'warning' | 'danger'; title: string; detail: string; konten_id: number };
 
 const LEVEL: Record<Notif['level'], { cls: string; dot: string; label: string }> = {
-  danger: { cls: 'bg-red-50 border-red-200', dot: 'bg-red-500', label: 'Terlambat' },
+  danger: { cls: 'bg-red-50 border-red-200', dot: 'bg-red-500', label: 'Over' },
   warning: { cls: 'bg-amber-50 border-amber-200', dot: 'bg-amber-500', label: 'Pengingat' },
   info: { cls: 'bg-white border-slate-200', dot: 'bg-blue-500', label: 'Info' },
 };

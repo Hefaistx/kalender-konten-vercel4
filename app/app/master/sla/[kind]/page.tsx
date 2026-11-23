@@ -66,7 +66,7 @@ export default function MasterSlaListPage() {
   const boleh = APPROVAL_ROLES.includes(role);
 
   async function unduh() {
-    const kolom = kind === 'waktu-tahapan' ? ['Tahapan', 'Kategori'] : kind === 'bobot-task' ? ['Jenis Konten', 'Bobot'] : ['Jenis Konten', 'Tingkat Revisi'];
+    const kolom = kind === 'waktu-tahapan' ? ['Tahap Approval', 'Kategori'] : kind === 'bobot-task' ? ['Jenis Konten', 'Bobot'] : ['Jenis Konten', 'Tingkat Revisi'];
     await unduhExcel({
       judul: info.title,
       head: ['No', ...kolom, 'Durasi (menit)', 'Diupdate Oleh', 'Terakhir Diupdate'],
@@ -113,7 +113,7 @@ export default function MasterSlaListPage() {
 
       {!boleh && (
         <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-4">
-          Hanya Head dan Manager SMBD yang dapat menambah, mengedit, dan menghapus data master ini.
+          Hanya Head dan Manager BDSM yang dapat menambah, mengedit, dan menghapus data master ini.
         </p>
       )}
       {error && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-4">{error}</p>}
@@ -184,7 +184,7 @@ export default function MasterSlaListPage() {
         </table>
       </div>
       {kind === 'waktu-tahapan' && (
-        <p className="text-xs text-slate-400 mt-3">Tahapan yang tidak ada di tabel ini memakai nilai bawaan 15 menit. Durasi disalin ke task saat plotting, jadi perubahan tidak mengubah task yang sedang berjalan.</p>
+        <p className="text-xs text-slate-400 mt-3">Tahap Approval yang tidak ada di tabel ini memakai nilai bawaan 15 menit. Durasi disalin ke task saat plotting, jadi perubahan tidak mengubah task yang sedang berjalan.</p>
       )}
     </div>
   );

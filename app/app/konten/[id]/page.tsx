@@ -48,7 +48,7 @@ type Konten = {
   bobot: { id: number; bobot: string; durasi_menit: number } | null;
 };
 
-const STAGE_LABELS: Record<number, string> = { 1: 'Head Multimedia', 2: 'Head Digital Marketing', 3: 'Manager SMBD' };
+const STAGE_LABELS: Record<number, string> = { 1: 'Head Multimedia', 2: 'Head Digital Marketing', 3: 'Manager BDSM' };
 
 function formatDateDMY(s: string | null | undefined): string {
   if (!s) return '-';
@@ -123,8 +123,8 @@ type TimelineEvent = {
 function HasilTahap({ t, now }: { t: TahapRow; now: string }) {
   if (t.selesai_at) {
     return t.hasil === 'over'
-      ? <span className="text-red-600 font-semibold">Terlambat {t.over_menit} menit</span>
-      : <span className="text-emerald-600 font-semibold">Tepat waktu</span>;
+      ? <span className="text-red-600 font-semibold">Over {t.over_menit} menit</span>
+      : <span className="text-emerald-600 font-semibold">On-time</span>;
   }
   if (t.tersedia_at) {
     const lewat = t.batas_at && new Date(now) > new Date(t.batas_at);
@@ -277,9 +277,9 @@ function SlaPanel({ konten }: { konten: Konten }) {
           })
           .filter((v): v is string => v !== null);
         return over.length > 0 ? (
-          <p className="text-sm text-red-700"><span className="font-semibold">Tahap terlambat:</span> {over.join(', ')}.</p>
+          <p className="text-sm text-red-700"><span className="font-semibold">Tahap Over:</span> {over.join(', ')}.</p>
         ) : (
-          <p className="text-sm text-slate-500"><span className="font-semibold">Tahap terlambat:</span> tidak ada.</p>
+          <p className="text-sm text-slate-500"><span className="font-semibold">Tahap Over:</span> tidak ada.</p>
         );
       })()}
 

@@ -10,7 +10,7 @@ const USER_JABATAN: Record<string, string> = {
   ...PIC_JABATAN,
   'Ridlo S. Nugroho': 'Head Multimedia',
   'Saskia Ekky': 'Head Digital Marketing',
-  'Fadli Hartanto': 'Manager SMBD',
+  'Fadli Hartanto': 'Manager BDSM',
 };
 
 export const USER_NAMES: Record<string, string> = {
@@ -39,7 +39,7 @@ export const APPROVAL_ROLES = ['head_multimedia', 'head_dm', 'manager_smbd'];
 export const STAGE_BY_ROLE: Record<string, { tahap: number; pending: string; rejected: string; label: string }> = {
   head_multimedia: { tahap: 1, pending: 'pending_head_multimedia', rejected: 'rejected_head_multimedia', label: 'Head Multimedia' },
   head_dm: { tahap: 2, pending: 'pending_head_dm', rejected: 'rejected_head_dm', label: 'Head Digital Marketing' },
-  manager_smbd: { tahap: 3, pending: 'pending_manager_smbd', rejected: 'rejected_manager_smbd', label: 'Manager SMBD' },
+  manager_smbd: { tahap: 3, pending: 'pending_manager_smbd', rejected: 'rejected_manager_smbd', label: 'Manager BDSM' },
 };
 
 export function isRejectedStatus(status: string): boolean {

@@ -79,14 +79,14 @@ export default function MasterSlaForm({ kind, id }: { kind: MasterKind; id?: str
 
       {!boleh && (
         <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5">
-          Hanya Head dan Manager SMBD yang dapat mengubah master ini.
+          Hanya Head dan Manager BDSM yang dapat mengubah master ini.
         </p>
       )}
 
       <form onSubmit={submit} className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
         {kind === 'waktu-tahapan' && (
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">Tahapan <span className="text-red-500">*</span></label>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">Tahap Approval <span className="text-red-500">*</span></label>
             <select className={inputCls} value={tahapan} onChange={e => setTahapan(e.target.value)}>
               <option value="">-- Pilih --</option>
               {Object.entries(TAHAPAN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}

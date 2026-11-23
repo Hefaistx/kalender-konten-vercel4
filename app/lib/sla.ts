@@ -19,7 +19,7 @@ export const TAHAP_LABEL: Record<TahapKode, string> = {
   produksi: 'Produksi',
   head_multimedia: 'Approval Head Multimedia',
   head_dm: 'Approval Head Digital Marketing',
-  manager_smbd: 'Approval Manager SMBD',
+  manager_smbd: 'Approval Manager BDSM',
   revisi: 'Revisi',
   unggah: 'Upload Publikasi',
 };

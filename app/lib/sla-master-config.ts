@@ -3,16 +3,16 @@
 export type MasterKind = 'waktu-tahapan' | 'bobot-task' | 'durasi-revisi';
 
 export const MASTER_TABS: { kind: MasterKind; label: string }[] = [
-  { kind: 'waktu-tahapan', label: 'Waktu Tahapan' },
+  { kind: 'waktu-tahapan', label: 'Waktu Approval' },
   { kind: 'bobot-task', label: 'Bobot Task' },
   { kind: 'durasi-revisi', label: 'Durasi Revisi' },
 ];
 
 export const MASTER_INFO: Record<MasterKind, { title: string; singular: string; desc: string }> = {
   'waktu-tahapan': {
-    title: 'Master Waktu Tahapan',
-    singular: 'Waktu Tahapan',
-    desc: 'Durasi maksimal tiap tahapan. Kategori Approval: Head Multimedia, Head Digital Marketing, Manager SMBD. Kategori Publikasi: Unggah Link. Kategori bersifat tetap.',
+    title: 'Master Waktu Approval',
+    singular: 'Waktu Approval',
+    desc: 'Durasi maksimal tiap Tahap Approval. Kategori Approval: Head Multimedia, Head Digital Marketing, Manager BDSM. Kategori Publikasi: Unggah Link. Kategori bersifat tetap.',
   },
   'bobot-task': {
     title: 'Master Bobot Task',
@@ -29,7 +29,7 @@ export const MASTER_INFO: Record<MasterKind, { title: string; singular: string; 
 export const TAHAPAN_LABEL: Record<string, string> = {
   head_multimedia: 'Head Multimedia',
   head_dm: 'Head Digital Marketing',
-  manager_smbd: 'Manager SMBD',
+  manager_smbd: 'Manager BDSM',
   unggah: 'Unggah Link',
 };
 
