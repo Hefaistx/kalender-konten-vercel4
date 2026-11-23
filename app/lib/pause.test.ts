@@ -67,6 +67,13 @@ describe('Pause: peringatan belum di-resume pukul 16:00 hari yang sama', () => {
   it('hari berikutnya tetap peringatan', () => {
     expect(pauseBelumDilanjutkan(mulai, toWib('2026-11-25', '08:00'))).toBe(true);
   });
+  it('disetujui setelah 16:00 tidak langsung peringatan', () => {
+    expect(pauseBelumDilanjutkan(at('16:30'), at('16:31'))).toBe(false);
+    expect(pauseBelumDilanjutkan(at('16:00'), at('16:00'))).toBe(false);
+  });
+  it('disetujui 15:59 lalu 16:00 peringatan', () => {
+    expect(pauseBelumDilanjutkan(at('15:59'), at('16:00'))).toBe(true);
+  });
 });
 
 describe('Pause: aturan pengajuan dan resume', () => {

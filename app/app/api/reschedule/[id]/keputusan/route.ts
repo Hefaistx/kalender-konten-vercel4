@@ -21,7 +21,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const now = await simNow();
     const alasanBersih = String(alasan ?? '').trim() || null;
     if (action === 'reject') {
-      await tolakReschedule({ reschedule, userId: user.id, alasan: alasanBersih, now });
+      if (!(await tolakReschedule({ reschedule, userId: user.id, alasan: alasanBersih, now }))) {
+        return NextResponse.json({ error: 'Permintaan Reschedule ini sudah diputuskan' }, { status: 400 });
+      }
       return NextResponse.json({ ok: true, status: 'ditolak' });
     }
     const r = await setujuiReschedule({ reschedule, userId: user.id, alasan: alasanBersih, now });

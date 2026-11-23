@@ -1,4 +1,4 @@
-import { query } from '@/lib/db';
+import { query, withTransaction } from '@/lib/db';
 import {
   JendelaLain,
   TahapKode,
@@ -88,7 +88,7 @@ export function pauseTerbuka(rows: PauseRow[]): PauseRow | undefined {
   return rows.find(r => PAUSE_PENDING.includes(r.status));
 }
 
-/** Catat keputusan satu tahap; saat Manager menyetujui, bekukan sisa waktu dan mulai segmen jeda. */
+/** Catat keputusan satu tahap (null bila sudah diputuskan); saat Manager menyetujui, bekukan sisa waktu dan mulai segmen jeda. */
 export async function putuskanPause(a: {
   pause: PauseRow;
   role: string;
@@ -97,27 +97,34 @@ export async function putuskanPause(a: {
   alasan: string | null;
   now: Date;
   produksiRow: TahapDb | undefined;
-}): Promise<StatusPermintaanPause> {
+}): Promise<StatusPermintaanPause | null> {
   const { pause, now } = a;
   const saatIni = pause.status as 'pending_head_multimedia' | 'pending_manager_smbd';
   const baru = statusPermintaanPause(saatIni, a.action);
-  await query(
-    `INSERT INTO konten_pause_tahap (pause_id, role, keputusan, alasan, approver_user_id, diputuskan_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [pause.id, a.role, a.action, a.alasan, a.userId, now.toISOString()]
-  );
-  if (baru === 'disetujui') {
-    const sisa = a.produksiRow?.batas_at ? sisaProduksiSaatDisetujui(a.produksiRow.batas_at, now) : 0;
-    await query(`UPDATE konten_pause SET status = $1, sisa_menit = $2, disetujui_at = $3 WHERE id = $4`, [baru, sisa, now.toISOString(), pause.id]);
-    await query(
-      `INSERT INTO konten_pause_segmen (pause_id, konten_id, pic_user_id, mulai_at) VALUES ($1, $2, $3, $4)`,
-      [pause.id, pause.konten_id, pause.pic_user_id, now.toISOString()]
+  const sisa = baru === 'disetujui' ? (a.produksiRow?.batas_at ? sisaProduksiSaatDisetujui(a.produksiRow.batas_at, now) : 0) : null;
+  // Satu transaksi: klaim atomik berdasarkan status pending saat ini; submit ganda tidak menulis apa pun.
+  return withTransaction(async q => {
+    const klaim = await q(
+      `UPDATE konten_pause SET status = $1,
+              sisa_menit = COALESCE($2::int, sisa_menit), disetujui_at = COALESCE($3::timestamptz, disetujui_at)
+       WHERE id = $4 AND status = $5 RETURNING id`,
+      [baru, sisa, baru === 'disetujui' ? now.toISOString() : null, pause.id, saatIni]
     );
-    await query(`UPDATE konten SET sedang_pause = TRUE WHERE id = $1`, [pause.konten_id]);
-  } else {
-    await query(`UPDATE konten_pause SET status = $1 WHERE id = $2`, [baru, pause.id]);
-  }
-  return baru;
+    if (!klaim.length) return null;
+    await q(
+      `INSERT INTO konten_pause_tahap (pause_id, role, keputusan, alasan, approver_user_id, diputuskan_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [pause.id, a.role, a.action, a.alasan, a.userId, now.toISOString()]
+    );
+    if (baru === 'disetujui') {
+      await q(
+        `INSERT INTO konten_pause_segmen (pause_id, konten_id, pic_user_id, mulai_at) VALUES ($1, $2, $3, $4)`,
+        [pause.id, pause.konten_id, pause.pic_user_id, now.toISOString()]
+      );
+      await q(`UPDATE konten SET sedang_pause = TRUE WHERE id = $1`, [pause.konten_id]);
+    }
+    return baru;
+  });
 }
 
 /** Resume: deadline produksi baru = sekarang + sisa waktu. Mengembalikan deadline baru dan peringatan bentrok. */
@@ -125,34 +132,45 @@ export async function lanjutkanPause(a: {
   pause: PauseRow;
   kontenId: number;
   now: Date;
-}): Promise<{ deadline: Date; warnings: string[] }> {
+}): Promise<{ deadline: Date; warnings: string[] } | null> {
   const { pause, now } = a;
   const rows = await getTahapRows(a.kontenId);
   const aktif = produksiAktifRow(rows, pause.attempt);
   const deadline = deadlineSetelahResume(now, pause.sisa_menit ?? 0);
-  if (aktif) await query(`UPDATE konten_tahap SET batas_at = $1 WHERE id = $2`, [deadline.toISOString(), aktif.id]);
-  await query(`UPDATE konten_pause_segmen SET selesai_at = $1 WHERE pause_id = $2 AND selesai_at IS NULL`, [now.toISOString(), pause.id]);
-  await query(`UPDATE konten_pause SET status = 'dilanjutkan', dilanjutkan_at = $1 WHERE id = $2`, [now.toISOString(), pause.id]);
-  await query(`UPDATE konten SET sedang_pause = FALSE WHERE id = $1`, [a.kontenId]);
+  // Satu transaksi: klaim atomik (status masih 'disetujui'); resume ganda tidak menulis apa pun.
+  const diklaim = await withTransaction(async q => {
+    const klaim = await q(
+      `UPDATE konten_pause SET status = 'dilanjutkan', dilanjutkan_at = $1 WHERE id = $2 AND status = 'disetujui' RETURNING id`,
+      [now.toISOString(), pause.id]
+    );
+    if (!klaim.length) return false;
+    if (aktif) await q(`UPDATE konten_tahap SET batas_at = $1 WHERE id = $2`, [deadline.toISOString(), aktif.id]);
+    await q(`UPDATE konten_pause_segmen SET selesai_at = $1 WHERE pause_id = $2 AND selesai_at IS NULL`, [now.toISOString(), pause.id]);
+    await q(`UPDATE konten SET sedang_pause = FALSE WHERE id = $1`, [a.kontenId]);
+    return true;
+  });
+  if (!diklaim) return null;
 
   // Peringatan saja: konten lain milik PIC yang jendela produksinya beririsan.
   const picIds = (await getKontenPics(a.kontenId)).map(p => p.id);
   const lain: JendelaLain[] = [];
   if (picIds.length) {
     const others = await query<Record<string, unknown>>(
-      `SELECT DISTINCT k.id, k.judul, tt.tahap, tt.rencana_mulai, tt.tersedia_at, tt.batas_at
+      `SELECT DISTINCT k.id, k.judul, tt.tahap, tt.rencana_mulai, tt.rencana_selesai, tt.tersedia_at, tt.batas_at, k.workflow_status
        FROM konten_tahap tt
        JOIN konten k ON k.id = tt.konten_id
        JOIN konten_pic kp ON kp.konten_id = k.id
        WHERE tt.konten_id <> $1 AND kp.pic_id = ANY($2::int[])
-         AND tt.selesai_at IS NULL AND tt.tahap IN ('produksi', 'revisi') AND tt.tersedia_at IS NOT NULL
+         AND tt.selesai_at IS NULL AND tt.tahap IN ('produksi', 'revisi')
          AND k.sedang_pause = FALSE
-         AND k.workflow_status IN ('on_progress', 'rejected_head_multimedia', 'rejected_head_dm', 'rejected_manager_smbd')`,
+         AND ((k.workflow_status IN ('on_progress', 'rejected_head_multimedia', 'rejected_head_dm', 'rejected_manager_smbd') AND tt.tersedia_at IS NOT NULL)
+              OR (k.workflow_status = 'to_do' AND tt.tahap = 'produksi' AND tt.attempt = 1))`,
       [a.kontenId, picIds]
     );
     for (const r of others) {
+      const plotted = r.workflow_status === 'to_do';
       const mulai = toDate(r.tahap === 'revisi' ? r.tersedia_at : r.rencana_mulai ?? r.tersedia_at);
-      const selesai = toDate(r.batas_at);
+      const selesai = toDate(plotted ? r.rencana_selesai : r.batas_at);
       if (mulai && selesai) lain.push({ judul: String(r.judul), mulai, selesai });
     }
   }

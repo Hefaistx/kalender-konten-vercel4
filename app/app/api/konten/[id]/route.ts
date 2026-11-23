@@ -4,7 +4,8 @@ import { simNow } from '@/lib/sim-clock';
 import { cekTanggalNonSosmed, cekTanggalTayang, isNonSosmed, projectTayang } from '@/lib/sla';
 import { getKonten, getKontenPics, getPicOptions, getTahapRows } from '@/lib/sla-db';
 import { getPauseOfKonten } from '@/lib/pause-db';
-import { getRescheduleTerbuka } from '@/lib/reschedule-db';
+import { getRescheduleTerbuka, kontenTerkunciReschedule } from '@/lib/reschedule-db';
+import { alasanTerkunciReschedule } from '@/lib/reschedule';
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -137,9 +138,14 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     }
 
     // Tanggal Tayang ikut Jam Tayang; hanya divalidasi bila tanggalnya diubah
-    const lama = await query<{ tgl: string }>(`SELECT tanggal_tayang::text AS tgl FROM konten WHERE id = $1`, [id]);
+    const lama = await query<{ tgl: string; jam_tayang: Date | null }>(`SELECT tanggal_tayang::text AS tgl, jam_tayang FROM konten WHERE id = $1`, [id]);
     const tanggalBaru = String(tanggal_tayang).slice(0, 10);
     if (lama[0] && lama[0].tgl !== tanggalBaru) {
+      const terkunci = alasanTerkunciReschedule(await kontenTerkunciReschedule(Number(id)), 'Mengubah Tanggal Tayang');
+      if (terkunci) return NextResponse.json({ error: terkunci }, { status: 409 });
+      if (lama[0].jam_tayang) {
+        return NextResponse.json({ error: 'Konten sudah punya Jam Tayang; ubah tanggal lewat Set Jam Tayang agar keduanya tetap selaras' }, { status: 400 });
+      }
       const salahTanggal = cekTanggalTayang(tanggalBaru, await simNow());
       if (salahTanggal) return NextResponse.json({ error: salahTanggal }, { status: 400 });
     }

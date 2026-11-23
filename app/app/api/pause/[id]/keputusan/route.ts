@@ -35,6 +35,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const status = await putuskanPause({
       pause, role: user.role, userId: user.id, action, alasan: String(alasan ?? '').trim() || null, now, produksiRow,
     });
+    if (!status) return NextResponse.json({ error: 'Permintaan Pause ini sudah diputuskan' }, { status: 400 });
     return NextResponse.json({ ok: true, status });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';

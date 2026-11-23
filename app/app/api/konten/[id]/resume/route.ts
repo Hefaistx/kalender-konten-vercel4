@@ -26,7 +26,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!pause) return NextResponse.json({ error: 'Data Pause tidak ditemukan' }, { status: 404 });
 
     const now = await simNow();
-    const { deadline, warnings } = await lanjutkanPause({ pause, kontenId: konten.id, now });
+    const hasil = await lanjutkanPause({ pause, kontenId: konten.id, now });
+    if (!hasil) return NextResponse.json({ error: 'Konten sudah dilanjutkan' }, { status: 400 });
+    const { deadline, warnings } = hasil;
     return NextResponse.json({ ok: true, deadline: deadline.toISOString(), warnings });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';

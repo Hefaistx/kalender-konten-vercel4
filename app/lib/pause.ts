@@ -61,9 +61,13 @@ export function produksiStatusSlaDenganPause(a: {
   return statusSla(a.selesai, addMinutes(a.batasAwal, totalMenitJeda(a.segmen)));
 }
 
-/** True bila Pause belum di-resume pada pukul 16:00 (jam kerja berakhir) di hari mulai jeda atau sesudahnya. */
+/**
+ * True bila Pause yang disetujui sebelum 16:00 (jam kerja berakhir) belum di-resume pada 16:00 hari itu atau sesudahnya.
+ * Pause yang disetujui pukul 16:00 atau lebih tidak langsung memicu peringatan.
+ */
 export function pauseBelumDilanjutkan(mulaiPause: Date, now: Date): boolean {
-  return now >= toWib(wibDateStr(mulaiPause), WORK_END);
+  const akhir = toWib(wibDateStr(mulaiPause), WORK_END);
+  return mulaiPause < akhir && now >= akhir;
 }
 
 /** Pesan penolakan bila PIC belum boleh mengajukan Pause; null bila boleh. */

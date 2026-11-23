@@ -1,4 +1,4 @@
-import { query } from '@/lib/db';
+import { query, withTransaction, type TxQuery } from '@/lib/db';
 import { computePlan, addMinutes, wibDateStr, wibHHmm } from '@/lib/sla';
 import {
   KontenSla,
@@ -84,9 +84,16 @@ export function keKontenReschedule(k: KontenSla): KontenReschedule {
   return { id: k.id, judul: k.judul, kategori: k.kategori, status: k.workflow_status, jamTayang: k.jam_tayang, mulaiAt: k.mulai_at };
 }
 
-/** Hitung ulang satu konten setelah Jam Tayang berubah; plot tidak valid kembali ke plotting. */
-async function replanKonten(konten: KontenSla, jamTayang: Date, now: Date): Promise<'pertahankan' | 'plot_ulang' | 'belum_diplot'> {
-  if (konten.workflow_status !== 'to_do') return 'belum_diplot';
+type RencanaReplan = { putusan: 'pertahankan' | 'plot_ulang' | 'belum_diplot'; tulis: (q: TxQuery) => Promise<void> };
+
+/**
+ * Hitung ulang satu konten setelah Jam Tayang berubah (hanya membaca); plot tidak valid kembali ke plotting.
+ * Penulisan dikembalikan sebagai `tulis` agar bisa dijalankan dalam transaksi.
+ * Konten to_do belum punya tahap aktif, jadi batas_at/tersedia_at unggah belum terisi (diisi saat tahap aktif
+ * dari Jam Tayang terbaru); yang diperbarui di sini adalah rencana_mulai/rencana_selesai unggah.
+ */
+async function rencanakanReplan(konten: KontenSla, jamTayang: Date, now: Date): Promise<RencanaReplan> {
+  if (konten.workflow_status !== 'to_do') return { putusan: 'belum_diplot', tulis: async () => {} };
   const rows = await getTahapRows(konten.id);
   const durasiOf = (t: string) => rows.find(r => r.tahap === t && r.attempt === 1)?.durasi_menit ?? 15;
   const hasil = computePlan({
@@ -106,23 +113,31 @@ async function replanKonten(konten: KontenSla, jamTayang: Date, now: Date): Prom
   const konflik = hasil.tahap.length ? await findPlottingConflicts(konten.id, pics.map(p => p.id), hasil.tahap) : { errors: [], warnings: [] };
   const putusan = keputusanReplan({ status: konten.workflow_status, planErrors: hasil.errors, picErrors: konflik.errors });
   if (putusan === 'plot_ulang') {
-    await query(`DELETE FROM konten_tahap WHERE konten_id = $1`, [konten.id]);
-    await query(
-      `UPDATE konten SET workflow_status = 'menunggu_plotting', perlu_plot_ulang = TRUE, plotted_at = NULL,
-              plotting_warnings = '[]'::jsonb WHERE id = $1`,
-      [konten.id]
-    );
-  } else {
-    await query(
-      `UPDATE konten_tahap SET rencana_mulai = $1, rencana_selesai = $2 WHERE konten_id = $3 AND tahap = 'unggah' AND attempt = 1`,
-      [addMinutes(jamTayang, -durasiOf('unggah')).toISOString(), jamTayang.toISOString(), konten.id]
-    );
-    await query(`UPDATE konten SET plotting_warnings = $1::jsonb, perlu_plot_ulang = FALSE WHERE id = $2`, [
-      JSON.stringify([...hasil.warnings, ...konflik.warnings]),
-      konten.id,
-    ]);
+    return {
+      putusan,
+      tulis: async q => {
+        await q(`DELETE FROM konten_tahap WHERE konten_id = $1`, [konten.id]);
+        await q(
+          `UPDATE konten SET workflow_status = 'menunggu_plotting', perlu_plot_ulang = TRUE, plotted_at = NULL,
+                  plotting_warnings = '[]'::jsonb WHERE id = $1`,
+          [konten.id]
+        );
+      },
+    };
   }
-  return putusan;
+  return {
+    putusan,
+    tulis: async q => {
+      await q(
+        `UPDATE konten_tahap SET rencana_mulai = $1, rencana_selesai = $2 WHERE konten_id = $3 AND tahap = 'unggah' AND attempt = 1`,
+        [addMinutes(jamTayang, -durasiOf('unggah')).toISOString(), jamTayang.toISOString(), konten.id]
+      );
+      await q(`UPDATE konten SET plotting_warnings = $1::jsonb, perlu_plot_ulang = FALSE WHERE id = $2`, [
+        JSON.stringify([...hasil.warnings, ...konflik.warnings]),
+        konten.id,
+      ]);
+    },
+  };
 }
 
 /** Setujui: validasi ulang, tukar Jam Tayang, lalu re-plan kedua konten. Mengembalikan pesan galat bila ditolak. */
@@ -145,22 +160,34 @@ export async function setujuiReschedule(a: {
   if (salah) return { error: `Reschedule tidak bisa disetujui: ${salah}` };
 
   const x = tukarJamTayang(A, B);
-  await query(`UPDATE konten SET jam_tayang = $1, tanggal_tayang = $2 WHERE id = $3`, [x.a.jamTayang.toISOString(), x.a.tanggalTayang, ka.id]);
-  await query(`UPDATE konten SET jam_tayang = $1, tanggal_tayang = $2 WHERE id = $3`, [x.b.jamTayang.toISOString(), x.b.tanggalTayang, kb.id]);
-  const hasil = {
-    [ka.id]: await replanKonten(ka, x.a.jamTayang, now),
-    [kb.id]: await replanKonten(kb, x.b.jamTayang, now),
-  };
-  await query(
-    `UPDATE konten_reschedule SET status = 'disetujui', approver_user_id = $1, alasan_keputusan = $2, diputuskan_at = $3, hasil = $4::jsonb WHERE id = $5`,
-    [a.userId, a.alasan, now.toISOString(), JSON.stringify(hasil), r.id]
-  );
+  const rencanaA = await rencanakanReplan(ka, x.a.jamTayang, now);
+  const rencanaB = await rencanakanReplan(kb, x.b.jamTayang, now);
+  const hasil = { [ka.id]: rencanaA.putusan, [kb.id]: rencanaB.putusan };
+
+  // Satu transaksi: klaim atomik dulu (hanya satu approve yang menang), lalu tukar, replan, dan catat status.
+  const diklaim = await withTransaction(async q => {
+    const klaim = await q(
+      `UPDATE konten_reschedule SET status = 'disetujui', approver_user_id = $1, alasan_keputusan = $2, diputuskan_at = $3, hasil = $4::jsonb
+       WHERE id = $5 AND status = 'menunggu' RETURNING id`,
+      [a.userId, a.alasan, now.toISOString(), JSON.stringify(hasil), r.id]
+    );
+    if (!klaim.length) return false;
+    await q(`UPDATE konten SET jam_tayang = $1, tanggal_tayang = $2 WHERE id = $3`, [x.a.jamTayang.toISOString(), x.a.tanggalTayang, ka.id]);
+    await q(`UPDATE konten SET jam_tayang = $1, tanggal_tayang = $2 WHERE id = $3`, [x.b.jamTayang.toISOString(), x.b.tanggalTayang, kb.id]);
+    await rencanaA.tulis(q);
+    await rencanaB.tulis(q);
+    return true;
+  });
+  if (!diklaim) return { error: 'Permintaan Reschedule ini sudah diputuskan' };
   return { hasil };
 }
 
-export async function tolakReschedule(a: { reschedule: RescheduleRow; userId: number; alasan: string | null; now: Date }): Promise<void> {
-  await query(
-    `UPDATE konten_reschedule SET status = 'ditolak', approver_user_id = $1, alasan_keputusan = $2, diputuskan_at = $3 WHERE id = $4`,
+/** Tolak; false bila permintaan sudah diputuskan (tidak ada yang ditulis). */
+export async function tolakReschedule(a: { reschedule: RescheduleRow; userId: number; alasan: string | null; now: Date }): Promise<boolean> {
+  const rows = await query(
+    `UPDATE konten_reschedule SET status = 'ditolak', approver_user_id = $1, alasan_keputusan = $2, diputuskan_at = $3
+     WHERE id = $4 AND status = 'menunggu' RETURNING id`,
     [a.userId, a.alasan, a.now.toISOString(), a.reschedule.id]
   );
+  return rows.length > 0;
 }
