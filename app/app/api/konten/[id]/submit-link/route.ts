@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { simNow } from '@/lib/sim-clock';
+import { aktifRow, closeTahap, getKonten, getKontenPics, getTahapRows, makeAvailable } from '@/lib/sla-db';
 
 const SUBMITTABLE_STATUSES = new Set([
   'on_progress', 'rejected_head_multimedia', 'rejected_head_dm', 'rejected_manager_smbd',
@@ -21,47 +23,69 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!link?.trim()) return NextResponse.json({ error: 'Link wajib diisi' }, { status: 400 });
     if (!submitted_by_user_id) return NextResponse.json({ error: 'User tidak ditemukan' }, { status: 400 });
 
-    const kontenRows = await query<{ workflow_status: string; pic_id: number | null }>(
-      `SELECT workflow_status, pic_id FROM konten WHERE id=$1`, [id]
-    );
-    if (!kontenRows.length) return NextResponse.json({ error: 'Konten tidak ditemukan' }, { status: 404 });
+    const konten = await getKonten(id);
+    if (!konten) return NextResponse.json({ error: 'Konten tidak ditemukan' }, { status: 404 });
 
-    const status = kontenRows[0].workflow_status;
+    const status = konten.workflow_status;
     if (!SUBMITTABLE_STATUSES.has(status) && !PENDING_STATUSES.has(status)) {
       return NextResponse.json({ error: 'Status tidak valid untuk submit link' }, { status: 400 });
     }
 
-    const picId = kontenRows[0].pic_id;
-    const picRows = picId ? await query<{ nama: string }>(`SELECT nama FROM master_pic WHERE id=$1`, [picId]) : [];
-    const userRows = await query<{ name: string }>(`SELECT name FROM users WHERE id=$1`, [submitted_by_user_id]);
+    const userRows = await query<{ id: number; name: string }>(`SELECT id, name FROM users WHERE id=$1`, [submitted_by_user_id]);
     if (!userRows.length) return NextResponse.json({ error: 'User tidak ditemukan' }, { status: 404 });
 
-    const picName = picRows.length ? picRows[0].nama : null;
-    if (!picName || picName !== userRows[0].name) {
-      return NextResponse.json({ error: 'Hanya PIC pemilik konten ini yang bisa submit link' }, { status: 403 });
+    // PIC jamak: siapa pun di antara PIC boleh submit. Data lama (tanpa konten_pic) memakai pic_id.
+    let picNames = (await getKontenPics(konten.id)).map(p => p.nama);
+    if (!picNames.length) {
+      const legacy = await query<{ nama: string }>(
+        `SELECT mp.nama FROM konten k JOIN master_pic mp ON mp.id = k.pic_id WHERE k.id = $1`,
+        [konten.id]
+      );
+      picNames = legacy.map(l => l.nama);
+    }
+    if (!picNames.includes(userRows[0].name)) {
+      return NextResponse.json({ error: 'Hanya PIC konten ini yang bisa submit link' }, { status: 403 });
     }
 
+    const now = await simNow();
+
     if (PENDING_STATUSES.has(status)) {
-      // Masih menunggu review (belum ada keputusan) → edit link di tempat, tidak menambah percobaan baru.
+      // Masih menunggu review (belum ada keputusan) -> edit link di tempat, tidak menambah percobaan baru.
+      // Waktu submit asli tidak boleh bergeser (dasar SLA), jadi hanya edited_at yang dicatat.
       const lastSubmission = await query<{ id: number }>(
-        `SELECT id FROM konten_link_submissions WHERE konten_id=$1 ORDER BY created_at DESC LIMIT 1`, [id]
+        `SELECT id FROM konten_link_submissions WHERE konten_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1`, [id]
       );
       if (!lastSubmission.length) {
         return NextResponse.json({ error: 'Belum ada link yang bisa diedit' }, { status: 400 });
       }
       await query(
-        `UPDATE konten_link_submissions SET link=$1, submitted_by_user_id=$2, created_at=NOW() WHERE id=$3`,
-        [link.trim(), submitted_by_user_id, lastSubmission[0].id]
+        `UPDATE konten_link_submissions SET link=$1, submitted_by_user_id=$2, edited_at=$3 WHERE id=$4`,
+        [link.trim(), submitted_by_user_id, now.toISOString(), lastSubmission[0].id]
       );
       return NextResponse.json({ ok: true, new_status: status });
     }
 
     await query(
-      `INSERT INTO konten_link_submissions (konten_id, tahap, link, submitted_by_user_id) VALUES ($1,$2,$3,$4)`,
-      [id, SUBMIT_TAHAP, link.trim(), submitted_by_user_id]
+      `INSERT INTO konten_link_submissions (konten_id, tahap, link, submitted_by_user_id, created_at) VALUES ($1,$2,$3,$4,$5)`,
+      [id, SUBMIT_TAHAP, link.trim(), submitted_by_user_id, now.toISOString()]
     );
-
     await query(`UPDATE konten SET workflow_status=$1 WHERE id=$2`, [SUBMIT_STATUS, id]);
+
+    // SLA: tutup produksi (percobaan 1) atau revisi, lalu buka tahap 1 untuk Head Multimedia
+    if (konten.plotted_at) {
+      const rows = await getTahapRows(konten.id);
+      let attempt = konten.current_attempt;
+      if (status === 'on_progress') {
+        const prod = aktifRow(rows, 'produksi', attempt);
+        if (prod) await closeTahap(prod, now, { actorUserId: Number(submitted_by_user_id) });
+      } else {
+        const revisi = aktifRow(rows, 'revisi', attempt);
+        if (revisi) await closeTahap(revisi, now, { actorUserId: Number(submitted_by_user_id) });
+        attempt += 1;
+        await query(`UPDATE konten SET current_attempt = $1 WHERE id = $2`, [attempt, konten.id]);
+      }
+      await makeAvailable(konten.id, 'head_multimedia', attempt, now, konten.jam_tayang);
+    }
 
     return NextResponse.json({ ok: true, new_status: SUBMIT_STATUS });
   } catch (err) {

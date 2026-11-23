@@ -4,6 +4,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { formatPicLabel } from '@/lib/pic-utils';
+import { unduhExcel } from '@/lib/export-excel';
+import ExportButtons from '../../components/ExportButtons';
 
 const ENTITY_LABELS: Record<string, string> = {
   'akun':           'Akun',
@@ -110,7 +112,7 @@ function PicMultiDropdown({
 
 function TabBar({ entity }: { entity: string }) {
   return (
-    <div className="flex gap-1.5 mb-6 flex-wrap">
+    <div className="flex gap-1.5 mb-6 flex-wrap print:hidden">
       {MASTER_TABS.map(t => (
         <Link key={t.href} href={t.href}
           className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
@@ -173,10 +175,15 @@ function GenericMaster({ entity, label }: { entity: string; label: string }) {
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-      <h1 className="text-xl font-bold text-slate-800 mb-4">Master {label}</h1>
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <h1 className="text-xl font-bold text-slate-800">Master {label}</h1>
+        <ExportButtons onExcel={() => unduhExcel({
+          judul: `Master ${label}`, head: ['No', 'Nama'], rows: items.map((it, i) => [i + 1, it.nama]), berkas: `master-${entity}.xlsx`,
+        })} />
+      </div>
       {error && <p className="text-red-500 text-sm mb-3">{error}</p>}
 
-      <div className="flex gap-2 mb-5">
+      <div className="flex gap-2 mb-5 print:hidden">
         <input
           className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           placeholder={`Nama ${label.toLowerCase()} baru...`}
@@ -192,7 +199,7 @@ function GenericMaster({ entity, label }: { entity: string; label: string }) {
           <tr className="border-b border-slate-100 text-slate-500 text-left">
             <th className="pb-2 font-medium w-8 text-slate-400">No.</th>
             <th className="pb-2 font-medium">Nama</th>
-            <th className="pb-2 font-medium w-20 text-right">Aksi</th>
+            <th className="pb-2 font-medium w-20 text-right print:hidden">Aksi</th>
           </tr>
         </thead>
         <tbody>
@@ -206,7 +213,7 @@ function GenericMaster({ entity, label }: { entity: string; label: string }) {
                     onKeyDown={e => e.key === 'Enter' && handleEdit(item.id)} autoFocus />
                 ) : item.nama}
               </td>
-              <td className="py-2">
+              <td className="py-2 print:hidden">
                 <div className="flex justify-end gap-0.5">
                   {editId === item.id ? (
                     <>
@@ -294,11 +301,17 @@ function JenisKontenMaster() {
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-      <h1 className="text-xl font-bold text-slate-800 mb-4">Master Jenis Konten</h1>
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <h1 className="text-xl font-bold text-slate-800">Master Jenis Konten</h1>
+        <ExportButtons onExcel={() => unduhExcel({
+          judul: 'Master Jenis Konten', head: ['No', 'Nama', 'PIC'],
+          rows: items.map((it, i) => [i + 1, it.nama, it.pics.map(p => formatPicLabel(p.nama)).join(', ') || '-']), berkas: 'master-jenis-konten.xlsx',
+        })} />
+      </div>
       {error && <p className="text-red-500 text-sm mb-3">{error}</p>}
 
       {/* Add form */}
-      <div className="border border-slate-200 rounded-lg p-4 mb-5 bg-slate-50">
+      <div className="border border-slate-200 rounded-lg p-4 mb-5 bg-slate-50 print:hidden">
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-3">Tambah Jenis Konten Baru</p>
         <div className="space-y-3">
           <input
@@ -322,7 +335,7 @@ function JenisKontenMaster() {
             <th className="pb-2 font-medium w-8 text-slate-400">No.</th>
             <th className="pb-2 font-medium">Nama</th>
             <th className="pb-2 font-medium">PIC</th>
-            <th className="pb-2 font-medium w-20 text-right">Aksi</th>
+            <th className="pb-2 font-medium w-20 text-right print:hidden">Aksi</th>
           </tr>
         </thead>
         <tbody>
@@ -368,7 +381,7 @@ function JenisKontenMaster() {
                       }
                     </div>
                   </td>
-                  <td className="py-2.5">
+                  <td className="py-2.5 print:hidden">
                     <div className="flex justify-end gap-0.5">
                       <button title="Edit" onClick={() => { setEditId(item.id); setEditNama(item.nama); setEditPicIds(item.pics.map(p => p.id)); }} className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors">
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>

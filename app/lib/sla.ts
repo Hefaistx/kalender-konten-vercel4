@@ -1,0 +1,354 @@
+// Logika Service Level Waktu Approval Task Kalender Konten.
+// Modul murni (tanpa DB) supaya bisa diuji terpisah dan dipakai di server maupun client.
+// Konsep: lihat "Konsep Service Level Approval Task Kalender Konten".
+
+export const TZ_OFFSET = '+07:00'; // WIB, tanpa DST
+export const WORK_START = '08:00';
+export const WORK_END = '16:00';
+const MIN = 60_000;
+
+export type TahapKode =
+  | 'produksi'
+  | 'head_multimedia'
+  | 'head_dm'
+  | 'manager_smbd'
+  | 'revisi'
+  | 'unggah';
+
+export const TAHAP_LABEL: Record<TahapKode, string> = {
+  produksi: 'Produksi',
+  head_multimedia: 'Approval Head Multimedia',
+  head_dm: 'Approval Head Digital Marketing',
+  manager_smbd: 'Approval Manager SMBD',
+  revisi: 'Revisi',
+  unggah: 'Upload Publikasi',
+};
+
+export const APPROVAL_TAHAP: TahapKode[] = ['head_multimedia', 'head_dm', 'manager_smbd'];
+
+export const TAHAP_BY_STATUS: Record<string, TahapKode> = {
+  pending_head_multimedia: 'head_multimedia',
+  pending_head_dm: 'head_dm',
+  pending_manager_smbd: 'manager_smbd',
+};
+
+// ---------- waktu (WIB) ----------
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Tanggal 'YYYY-MM-DD' dan jam 'HH:mm' (WIB) menjadi Date. */
+export function toWib(dateStr: string, hhmm: string): Date {
+  return new Date(`${dateStr}T${hhmm}:00${TZ_OFFSET}`);
+}
+
+function wibParts(d: Date) {
+  const shifted = new Date(d.getTime() + 7 * 60 * MIN);
+  return {
+    y: shifted.getUTCFullYear(),
+    mo: shifted.getUTCMonth() + 1,
+    d: shifted.getUTCDate(),
+    h: shifted.getUTCHours(),
+    mi: shifted.getUTCMinutes(),
+  };
+}
+
+export function wibDateStr(d: Date): string {
+  const p = wibParts(d);
+  return `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+}
+
+export function wibHHmm(d: Date): string {
+  const p = wibParts(d);
+  return `${pad(p.h)}:${pad(p.mi)}`;
+}
+
+/** 'DD-MM-YYYY HH:mm' (WIB). */
+export function fmtWib(v: Date | string | null | undefined): string {
+  if (!v) return '-';
+  const d = typeof v === 'string' ? new Date(v) : v;
+  if (Number.isNaN(d.getTime())) return '-';
+  const p = wibParts(d);
+  return `${pad(p.d)}-${pad(p.mo)}-${p.y} ${pad(p.h)}:${pad(p.mi)}`;
+}
+
+/** Peringatan saat PIC menekan Mulai sebelum jam rencana mulai produksi; null bila sudah waktunya atau tidak ada rencana. */
+export function peringatanMulaiAwal(rencanaMulai: Date | string | null | undefined, now: Date | string | null | undefined): string | null {
+  if (!rencanaMulai || !now) return null;
+  const r = new Date(rencanaMulai);
+  const n = new Date(now);
+  if (Number.isNaN(r.getTime()) || Number.isNaN(n.getTime()) || n >= r) return null;
+  const tgl = wibDateStr(r) === wibDateStr(n) ? '' : `${wibDateStr(r).split('-').reverse().join('-')} `;
+  return `Jadwal produksi baru mulai pukul ${tgl}${wibHHmm(r)} WIB, sekarang ${wibHHmm(n)} WIB.
+
+` +
+    `Setelah Mulai ditekan, plotting (PIC, bobot, tanggal produksi) terkunci dan tidak bisa diubah Head Multimedia. Mulai sekarang?`;
+}
+
+export function fmtJam(v: Date | string | null | undefined): string {
+  if (!v) return '-';
+  const d = typeof v === 'string' ? new Date(v) : v;
+  if (Number.isNaN(d.getTime())) return '-';
+  return wibHHmm(d);
+}
+
+export function addMinutes(d: Date, minutes: number): Date {
+  return new Date(d.getTime() + minutes * MIN);
+}
+
+export function diffMinutes(a: Date, b: Date): number {
+  return (a.getTime() - b.getTime()) / MIN;
+}
+
+/** Selisih menit (dibulatkan ke atas) bila `selesai` melewati `batas`, selain itu 0. */
+export function overMinutes(selesai: Date, batas: Date): number {
+  const diff = diffMinutes(selesai, batas);
+  return diff > 0 ? Math.ceil(diff) : 0;
+}
+
+export function fmtDurasi(minutes: number): string {
+  const m = Math.round(Math.abs(minutes));
+  if (m < 60) return `${m} menit`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return r === 0 ? `${h} jam` : `${h} jam ${r} menit`;
+}
+
+// ---------- rencana (hitung mundur dari jam Manager) ----------
+
+export type Durasi = {
+  produksi: number;
+  head_multimedia: number;
+  head_dm: number;
+  manager_smbd: number;
+  unggah: number;
+};
+
+export type PlanTahap = { tahap: TahapKode; durasi: number; mulai: Date; selesai: Date };
+
+export type PlanInput = {
+  tanggalProduksi: string; // 'YYYY-MM-DD'
+  jamManager: string; // 'HH:mm'
+  jamTayang: Date;
+  durasi: Durasi;
+  now: Date;
+};
+
+export type PlanResult = { tahap: PlanTahap[]; errors: string[]; warnings: string[] };
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Jadwal rencana dipecah menjadi dua blok yang masing-masing dihitung mundur dari titik acuannya:
+ * - Pengerjaan, dari jam approval Manager (M): Manager [M, M+A], Head DM [M-A, M],
+ *   Head Multimedia [M-A-A, M-A], Produksi [.. - P, ..].
+ * - Publikasi, dari jam tayang (T): Staff Sosmed [T-U, T], U = durasi unggah.
+ * Selisih antara selesai Manager dan awal jadwal upload hanyalah jeda, bukan pekerjaan siapa pun.
+ */
+export function computePlan(input: PlanInput): PlanResult {
+  const { tanggalProduksi, jamManager, jamTayang, durasi, now } = input;
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (!YMD.test(tanggalProduksi || '')) errors.push('Tanggal produksi wajib diisi.');
+  if (!HHMM.test(jamManager || '')) errors.push('Jam approval Manager wajib diisi (format HH:mm).');
+  if (errors.length) return { tahap: [], errors, warnings };
+
+  const M = toWib(tanggalProduksi, jamManager);
+  const mgrEnd = addMinutes(M, durasi.manager_smbd);
+  const dmStart = addMinutes(M, -durasi.head_dm);
+  const hmStart = addMinutes(dmStart, -durasi.head_multimedia);
+  const prodEnd = hmStart;
+  const prodStart = addMinutes(prodEnd, -durasi.produksi);
+
+  const tahap: PlanTahap[] = [
+    { tahap: 'produksi', durasi: durasi.produksi, mulai: prodStart, selesai: prodEnd },
+    { tahap: 'head_multimedia', durasi: durasi.head_multimedia, mulai: hmStart, selesai: dmStart },
+    { tahap: 'head_dm', durasi: durasi.head_dm, mulai: dmStart, selesai: M },
+    { tahap: 'manager_smbd', durasi: durasi.manager_smbd, mulai: M, selesai: mgrEnd },
+    { tahap: 'unggah', durasi: durasi.unggah, mulai: addMinutes(jamTayang, -durasi.unggah), selesai: jamTayang },
+  ];
+  const uploadMulai = addMinutes(jamTayang, -durasi.unggah);
+
+  const hariIni = wibDateStr(now);
+  const tanggalTayang = wibDateStr(jamTayang);
+  const lantai = toWib(tanggalProduksi, WORK_START);
+  const tutup = toWib(tanggalProduksi, WORK_END);
+
+  if (tanggalProduksi < hariIni) {
+    errors.push(`Tanggal produksi ${tanggalProduksi} sudah lewat (hari ini ${hariIni}).`);
+  }
+  if (tanggalProduksi > tanggalTayang) {
+    errors.push(`Tanggal produksi ${tanggalProduksi} melewati tanggal tayang ${tanggalTayang}.`);
+  }
+  if (prodStart < lantai) {
+    errors.push(
+      `Jam mulai produksi rencana ${wibHHmm(prodStart)} lebih awal dari ${WORK_START}. ` +
+        `Majukan jam Manager atau pindahkan tanggal produksi ke hari kerja sebelumnya.`
+    );
+  }
+  if (mgrEnd > uploadMulai) {
+    const terlambatNya = wibHHmm(addMinutes(uploadMulai, -durasi.manager_smbd));
+    const selesaiManager = `approval Manager selesai ${wibHHmm(mgrEnd)} (${wibHHmm(M)} + ${durasi.manager_smbd} menit)`;
+    const jendela = `jadwal upload dimulai ${wibHHmm(uploadMulai)} (jam tayang ${wibHHmm(jamTayang)} - ${durasi.unggah} menit)`;
+    errors.push(
+      mgrEnd > jamTayang
+        ? `Jam Manager ${wibHHmm(M)} melewati jam tayang ${wibHHmm(jamTayang)}: ${selesaiManager}, sedangkan ${jendela}. ` +
+            `Jam Manager paling lambat ${terlambatNya}.`
+        : `Jam Manager terlalu dekat dengan jam tayang: ${selesaiManager}, sedangkan ${jendela}. ` +
+            `Jam Manager paling lambat ${terlambatNya}.`
+    );
+  }
+  if (prodEnd <= now) {
+    errors.push(`Batas produksi ${fmtWib(prodEnd)} sudah lewat dari waktu sekarang ${fmtWib(now)}.`);
+  } else if (prodStart < now) {
+    warnings.push(
+      `Jam mulai produksi rencana ${wibHHmm(prodStart)} sudah lewat; tersisa ${fmtDurasi(diffMinutes(prodEnd, now))} ` +
+        `dari ${fmtDurasi(durasi.produksi)} yang dibutuhkan.`
+    );
+  }
+
+  for (const t of tahap) {
+    if (t.tahap === 'unggah') continue;
+    if (t.selesai > tutup) {
+      warnings.push(`${TAHAP_LABEL[t.tahap]} selesai ${wibHHmm(t.selesai)}, melewati jam kerja ${WORK_END}.`);
+    }
+  }
+
+  return { tahap, errors, warnings };
+}
+
+// ---------- jam SLA tiap tahap ----------
+
+/**
+ * Batas approval: jam SLA mulai ketika konten tersedia untuk approver, tetapi pada siklus pertama
+ * tidak lebih awal dari mulai rencana tahap itu. Batas = jam mulai + durasi dari master.
+ */
+export function approvalBatas(a: {
+  tersedia: Date;
+  rencanaMulai?: Date | null;
+  durasi: number;
+  siklusPertama: boolean;
+}): Date {
+  const mulai =
+    a.siklusPertama && a.rencanaMulai && a.rencanaMulai > a.tersedia ? a.rencanaMulai : a.tersedia;
+  return addMinutes(mulai, a.durasi);
+}
+
+/**
+ * Awal jadwal upload Staff Sosmed: (jam tayang - durasi) pada rencana; bila konten baru tersedia setelah itu,
+ * jam SLA mulai saat konten tersedia. Mengunggah lebih awal dari ini boleh dan dihitung on-time.
+ */
+export function unggahMulai(tersedia: Date, rencanaMulai: Date | null): Date {
+  return rencanaMulai && rencanaMulai > tersedia ? rencanaMulai : tersedia;
+}
+
+/** Batas upload: jam tayang; bila konten baru tersedia setelah (jam tayang - durasi), batas = tersedia + durasi. */
+export function unggahBatas(a: { tersedia: Date; jamTayang: Date; durasi: number }): Date {
+  const penuh = addMinutes(a.tersedia, a.durasi);
+  return penuh > a.jamTayang ? penuh : a.jamTayang;
+}
+
+// ---------- estimasi tayang berjalan ----------
+
+export type TahapRow = {
+  tahap: TahapKode;
+  attempt: number;
+  durasi_menit: number;
+  rencana_mulai: Date | null;
+  rencana_selesai: Date | null;
+  tersedia_at: Date | null;
+  batas_at: Date | null;
+  selesai_at: Date | null;
+};
+
+export type ProjectionStage = { tahap: TahapKode; mulai: Date; selesai: Date };
+
+export type Projection = {
+  stages: ProjectionStage[];
+  selesaiUnggah: Date;
+  kelebihanMenit: number;
+  melewatiJamTayang: boolean;
+};
+
+/**
+ * Proyeksi dari kondisi sekarang, dengan asumsi tiap tahap memakai batas penuhnya (perkiraan terburuk).
+ * Informasi saja: tidak mengubah jadwal rencana maupun jam tayang.
+ */
+export function projectTayang(a: {
+  now: Date;
+  jamTayang: Date;
+  status: string;
+  attempt: number;
+  rows: TahapRow[];
+}): Projection | null {
+  const { now, jamTayang, status, attempt, rows } = a;
+  if (status === 'done' || status === 'cancelled' || status === 'taken_down') return null;
+
+  const latest = (t: TahapKode, att?: number) =>
+    [...rows].filter(r => r.tahap === t && (att === undefined || r.attempt === att)).pop();
+
+  const durasiOf = (t: TahapKode) => latest(t)?.durasi_menit ?? 15;
+  const stages: ProjectionStage[] = [];
+  let cursor: Date;
+  let nextApprovalIdx: number; // indeks pada APPROVAL_TAHAP yang belum jalan
+  let siklusPertama = attempt <= 1;
+
+  if (status === 'to_do' || status === 'on_progress') {
+    const prod = latest('produksi', 1);
+    if (!prod || !prod.rencana_selesai) return null;
+    const akhir = now > prod.rencana_selesai ? now : prod.rencana_selesai;
+    stages.push({
+      tahap: 'produksi',
+      mulai: prod.rencana_mulai && prod.rencana_mulai < now ? prod.rencana_mulai : now,
+      selesai: akhir,
+    });
+    cursor = akhir;
+    nextApprovalIdx = 0;
+    siklusPertama = true;
+  } else if (status.startsWith('rejected_')) {
+    const rev = latest('revisi', attempt) ?? latest('revisi');
+    if (!rev || !rev.tersedia_at) return null;
+    const batas = rev.batas_at ?? addMinutes(rev.tersedia_at, rev.durasi_menit);
+    const akhir = batas > now ? batas : now;
+    stages.push({ tahap: 'revisi', mulai: rev.tersedia_at, selesai: akhir });
+    cursor = akhir;
+    nextApprovalIdx = 0;
+    siklusPertama = false;
+  } else if (TAHAP_BY_STATUS[status]) {
+    const kode = TAHAP_BY_STATUS[status];
+    const row = latest(kode, attempt);
+    if (!row || !row.tersedia_at) return null;
+    const batas = row.batas_at ?? addMinutes(row.tersedia_at, row.durasi_menit);
+    const mulai = siklusPertama && row.rencana_mulai && row.rencana_mulai > row.tersedia_at ? row.rencana_mulai : row.tersedia_at;
+    const akhir = batas > now ? batas : now;
+    stages.push({ tahap: kode, mulai, selesai: akhir });
+    cursor = akhir;
+    nextApprovalIdx = APPROVAL_TAHAP.indexOf(kode) + 1;
+  } else if (status === 'waiting_publish') {
+    const up = latest('unggah');
+    const tersedia = up?.tersedia_at ?? now;
+    const mulai = unggahMulai(tersedia, up?.rencana_mulai ?? null);
+    const akhir = addMinutes(mulai, up?.durasi_menit ?? durasiOf('unggah'));
+    const selesai = akhir > now ? akhir : now;
+    stages.push({ tahap: 'unggah', mulai, selesai });
+    const kelebihan = overMinutes(selesai, jamTayang);
+    return { stages, selesaiUnggah: selesai, kelebihanMenit: kelebihan, melewatiJamTayang: kelebihan > 0 };
+  } else {
+    return null; // belum diplot
+  }
+
+  for (let i = nextApprovalIdx; i < APPROVAL_TAHAP.length; i++) {
+    const kode = APPROVAL_TAHAP[i];
+    const rencana = latest(kode, 1)?.rencana_mulai ?? null;
+    const mulai = siklusPertama && rencana && rencana > cursor ? rencana : cursor;
+    const selesai = addMinutes(mulai, durasiOf(kode));
+    stages.push({ tahap: kode, mulai, selesai });
+    cursor = selesai;
+  }
+  const mulaiUnggah = unggahMulai(cursor, addMinutes(jamTayang, -durasiOf('unggah')));
+  const selesaiUnggah = addMinutes(mulaiUnggah, durasiOf('unggah'));
+  stages.push({ tahap: 'unggah', mulai: mulaiUnggah, selesai: selesaiUnggah });
+  const kelebihan = overMinutes(selesaiUnggah, jamTayang);
+  return { stages, selesaiUnggah, kelebihanMenit: kelebihan, melewatiJamTayang: kelebihan > 0 };
+}

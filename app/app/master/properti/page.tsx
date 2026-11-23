@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { unduhExcel } from '@/lib/export-excel';
+import ExportButtons from '../../components/ExportButtons';
 
 const MASTER_TABS = [
   { href: '/master/akun',           label: 'Akun' },
@@ -65,7 +67,7 @@ export default function MasterPropertiPage() {
 
   return (
     <div>
-      <div className="flex gap-1.5 mb-6 flex-wrap">
+      <div className="flex gap-1.5 mb-6 flex-wrap print:hidden">
         {MASTER_TABS.map(t => (
           <Link key={t.href} href={t.href}
             className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
@@ -79,10 +81,16 @@ export default function MasterPropertiPage() {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-        <h1 className="text-xl font-bold text-slate-800 mb-4">Master Properti</h1>
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <h1 className="text-xl font-bold text-slate-800">Master Properti</h1>
+          <ExportButtons onExcel={() => unduhExcel({
+            judul: 'Master Properti', head: ['No', 'Nama', 'Kota'],
+            rows: [...items].sort((a, b) => a.kota.localeCompare(b.kota) || a.nama.localeCompare(b.nama)).map((it, i) => [i + 1, it.nama, it.kota]), berkas: 'master-properti.xlsx',
+          })} />
+        </div>
         {error && <p className="text-red-500 text-sm mb-3">{error}</p>}
 
-        <div className="flex gap-2 mb-5">
+        <div className="flex gap-2 mb-5 print:hidden">
           <input className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             placeholder="Nama properti..." value={form.nama} onChange={e => setForm(f => ({ ...f, nama: e.target.value }))} />
           <input className="w-36 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -110,7 +118,7 @@ export default function MasterPropertiPage() {
                         item.nama
                       )}
                     </td>
-                    <td className="py-2 text-right space-x-2 w-28">
+                    <td className="py-2 text-right space-x-2 w-28 print:hidden">
                       {editId === item.id ? (
                         <>
                           <button onClick={() => handleEdit(item.id)} className="text-blue-600 hover:underline text-xs">Simpan</button>

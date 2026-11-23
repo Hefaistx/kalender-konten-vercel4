@@ -1,4 +1,6 @@
 const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
+  belum_ada_jam_tayang: { label: 'Belum Ada Jam Tayang', color: 'bg-slate-100 text-slate-600 ring-1 ring-slate-200' },
+  menunggu_plotting: { label: 'Menunggu Plotting', color: 'bg-sky-100 text-sky-700 ring-1 ring-sky-200' },
   to_do: { label: 'To-Do', color: 'bg-slate-100 text-slate-500 ring-1 ring-slate-200' },
   on_progress: { label: 'On Progress', color: 'bg-blue-100 text-blue-700 ring-1 ring-blue-200' },
   pending_head_multimedia: { label: 'Pending Head Multimedia', color: 'bg-amber-100 text-amber-700 ring-1 ring-amber-200' },
@@ -12,6 +14,8 @@ const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   taken_down: { label: 'Taken Down', color: 'bg-slate-700 text-white ring-1 ring-slate-800' },
   cancelled: { label: 'Cancelled', color: 'bg-slate-200 text-slate-600 ring-1 ring-slate-300' },
 };
+
+export const statusLabel = (status: string) => STATUS_CONFIG[status]?.label ?? status;
 
 export default function StatusBadge({ status }: { status: string }) {
   const cfg = STATUS_CONFIG[status] ?? { label: status, color: 'bg-slate-100 text-slate-600' };

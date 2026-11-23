@@ -1,7 +1,9 @@
 export const PIC_JABATAN: Record<string, string> = {
-  Anggri: 'Tim Multimedia',
-  Putri: 'Tim Sosmed',
-  Sikin: 'Tim Sosmed',
+  'Anggri Nugroho': 'Tim Multimedia',
+  'Arif Hendrawan': 'Tim Multimedia',
+  'Ikhlash Agus Saputro': 'Tim Multimedia',
+  'Galih Rian': 'Tim Multimedia',
+  Rahmat: 'Tim Sosmed',
 };
 
 const USER_JABATAN: Record<string, string> = {
@@ -12,8 +14,25 @@ const USER_JABATAN: Record<string, string> = {
 };
 
 export const USER_NAMES: Record<string, string> = {
-  '1': 'Anggri', '2': 'Putri', '3': 'Sikin', '4': 'Fadli Hartanto', '5': 'Ridlo S. Nugroho', '6': 'Saskia Ekky',
+  '1': 'Anggri Nugroho', '2': 'Rahmat', '3': 'Arif Hendrawan', '4': 'Fadli Hartanto', '5': 'Ridlo S. Nugroho', '6': 'Saskia Ekky',
+  '7': 'Ikhlash Agus Saputro', '8': 'Galih Rian',
 };
+
+export const USER_ROLES: Record<string, string> = {
+  '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_multimedia', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
+  '7': 'tim_multimedia', '8': 'tim_multimedia',
+};
+
+/** Nama PIC pada kolom pic_name berbentuk "A, B" (PIC jamak). */
+export function splitPicNames(picName: string | null | undefined): string[] {
+  return (picName ?? '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+/** Apakah user (id dari localStorage) termasuk PIC konten. */
+export function isPicOf(userId: string, picName: string | null | undefined): boolean {
+  const nama = USER_NAMES[userId];
+  return !!nama && splitPicNames(picName).includes(nama);
+}
 
 export const APPROVAL_ROLES = ['head_multimedia', 'head_dm', 'manager_smbd'];
 
@@ -36,7 +55,7 @@ export function canSubmitLink(status: string): boolean {
 }
 
 export function canEditKonten(status: string): boolean {
-  return status === 'to_do' || status === 'on_progress';
+  return ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do', 'on_progress'].includes(status);
 }
 
 export function canDeleteKonten(status: string): boolean {
@@ -45,6 +64,8 @@ export function canDeleteKonten(status: string): boolean {
 
 export function formatPicLabel(nama: string | null | undefined): string {
   if (!nama) return '-';
+  const names = splitPicNames(nama);
+  if (names.length > 1) return names.join(', ');
   const jabatan = PIC_JABATAN[nama];
   return jabatan ? `${nama} - ${jabatan}` : nama;
 }

@@ -1,3 +1,9 @@
+DROP TABLE IF EXISTS konten_tahap CASCADE;
+DROP TABLE IF EXISTS konten_pic CASCADE;
+DROP TABLE IF EXISTS master_durasi_revisi CASCADE;
+DROP TABLE IF EXISTS master_bobot_task CASCADE;
+DROP TABLE IF EXISTS master_waktu_tahapan CASCADE;
+DROP TABLE IF EXISTS sim_clock CASCADE;
 DROP TABLE IF EXISTS konten_platform CASCADE;
 DROP TABLE IF EXISTS konten_target_insights CASCADE;
 DROP TABLE IF EXISTS konten_properti CASCADE;
@@ -5,6 +11,7 @@ DROP TABLE IF EXISTS konten_approvals CASCADE;
 DROP TABLE IF EXISTS konten_link_submissions CASCADE;
 DROP TABLE IF EXISTS konten_uploads CASCADE;
 DROP TABLE IF EXISTS konten CASCADE;
+DROP TABLE IF EXISTS master_sla_riwayat CASCADE;
 DROP TABLE IF EXISTS master_jenis_konten_pic CASCADE;
 DROP TABLE IF EXISTS master_tipe_konten CASCADE;
 DROP TABLE IF EXISTS master_properti CASCADE;
@@ -64,6 +71,57 @@ CREATE TABLE master_properti (
   kota VARCHAR(100) NOT NULL
 );
 
+-- Service Level: jam simulasi dan master durasi
+CREATE TABLE sim_clock (
+  id             INT PRIMARY KEY DEFAULT 1,
+  offset_seconds BIGINT NOT NULL DEFAULT 0,
+  frozen_at      TIMESTAMPTZ,
+  CONSTRAINT sim_clock_single CHECK (id = 1)
+);
+
+CREATE TABLE master_waktu_tahapan (
+  id           SERIAL PRIMARY KEY,
+  tahapan      VARCHAR(30) NOT NULL UNIQUE,
+  durasi_menit INT NOT NULL CHECK (durasi_menit > 0),
+  updated_by   VARCHAR(100),
+  updated_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE master_bobot_task (
+  id              SERIAL PRIMARY KEY,
+  bobot           VARCHAR(10) NOT NULL CHECK (bobot IN ('major', 'minor')),
+  jenis_konten_id INT NOT NULL REFERENCES master_jenis_konten(id) ON DELETE CASCADE,
+  durasi_menit    INT NOT NULL CHECK (durasi_menit > 0),
+  created_by      VARCHAR(100),
+  created_at      TIMESTAMPTZ DEFAULT NOW(),
+  updated_by      VARCHAR(100),
+  updated_at      TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (bobot, jenis_konten_id)
+);
+
+CREATE TABLE master_durasi_revisi (
+  id              SERIAL PRIMARY KEY,
+  tingkat         VARCHAR(50) NOT NULL,
+  jenis_konten_id INT NOT NULL REFERENCES master_jenis_konten(id) ON DELETE CASCADE,
+  durasi_menit    INT NOT NULL CHECK (durasi_menit > 0),
+  created_by      VARCHAR(100),
+  created_at      TIMESTAMPTZ DEFAULT NOW(),
+  updated_by      VARCHAR(100),
+  updated_at      TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (tingkat, jenis_konten_id)
+);
+
+CREATE TABLE master_sla_riwayat (
+  id         SERIAL PRIMARY KEY,
+  kind       VARCHAR(20) NOT NULL,
+  record_id  INT NOT NULL,
+  aksi       VARCHAR(10) NOT NULL,
+  perubahan  JSONB NOT NULL DEFAULT '[]',
+  oleh       VARCHAR(100),
+  waktu      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX master_sla_riwayat_idx ON master_sla_riwayat (kind, record_id, waktu DESC);
+
 CREATE TABLE konten (
   id SERIAL PRIMARY KEY,
   judul VARCHAR(255) NOT NULL,
@@ -76,11 +134,21 @@ CREATE TABLE konten (
   pic_id INT REFERENCES master_pic(id),
   tipe_lokasi VARCHAR(20),
   lokasi_kota VARCHAR(100),
-  workflow_status VARCHAR(50) NOT NULL DEFAULT 'to_do',
+  workflow_status VARCHAR(50) NOT NULL DEFAULT 'belum_ada_jam_tayang',
   referensi_konten TEXT,
   materi TEXT,
   catatan TEXT,
   link_konten TEXT,
+  jam_tayang TIMESTAMPTZ,
+  jam_manager TIMESTAMPTZ,
+  bobot_id INT REFERENCES master_bobot_task(id) ON DELETE SET NULL,
+  plotted_at TIMESTAMPTZ,
+  plotted_by INT REFERENCES users(id),
+  plotting_warnings JSONB NOT NULL DEFAULT '[]',
+  perlu_plot_ulang BOOLEAN NOT NULL DEFAULT FALSE,
+  mulai_at TIMESTAMPTZ,
+  current_attempt INT NOT NULL DEFAULT 1,
+  kelebihan_tayang_menit INT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -118,7 +186,8 @@ CREATE TABLE konten_link_submissions (
   tahap                 INT NOT NULL,
   link                  TEXT NOT NULL,
   submitted_by_user_id  INT REFERENCES users(id),
-  created_at            TIMESTAMPTZ DEFAULT NOW()
+  created_at            TIMESTAMPTZ DEFAULT NOW(),
+  edited_at             TIMESTAMPTZ
 );
 
 CREATE TABLE konten_approvals (
@@ -133,3 +202,31 @@ CREATE TABLE konten_approvals (
   foto_revisi      TEXT,
   created_at       TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Service Level: PIC jamak per konten dan rangkaian tahap (satu baris per tahap per percobaan)
+CREATE TABLE konten_pic (
+  konten_id INT REFERENCES konten(id) ON DELETE CASCADE,
+  pic_id    INT REFERENCES master_pic(id),
+  PRIMARY KEY (konten_id, pic_id)
+);
+
+CREATE TABLE konten_tahap (
+  id              SERIAL PRIMARY KEY,
+  konten_id       INT NOT NULL REFERENCES konten(id) ON DELETE CASCADE,
+  attempt         INT NOT NULL DEFAULT 1,
+  tahap           VARCHAR(30) NOT NULL,
+  durasi_menit    INT NOT NULL,
+  tingkat_revisi  VARCHAR(50),
+  rencana_mulai   TIMESTAMPTZ,
+  rencana_selesai TIMESTAMPTZ,
+  tersedia_at     TIMESTAMPTZ,
+  mulai_at        TIMESTAMPTZ,
+  selesai_at      TIMESTAMPTZ,
+  batas_at        TIMESTAMPTZ,
+  hasil           VARCHAR(10),
+  over_menit      INT,
+  keputusan       VARCHAR(10),
+  actor_user_id   INT REFERENCES users(id),
+  created_at      TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX konten_tahap_konten_idx ON konten_tahap (konten_id, attempt);

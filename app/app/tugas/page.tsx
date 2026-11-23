@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
-import { formatPicLabel, formatKontenKode, APPROVAL_ROLES, STAGE_BY_ROLE } from '@/lib/pic-utils';
+import { formatPicLabel, formatKontenKode, APPROVAL_ROLES, STAGE_BY_ROLE, USER_ROLES } from '@/lib/pic-utils';
+import { fmtJam, fmtDurasi, diffMinutes, wibDateStr } from '@/lib/sla';
+import { StatusTayangChip, type Tayang, type TahapTerlambat } from '../components/StatusTayang';
+import { useClockRefresh } from '@/lib/use-clock-refresh';
 
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -23,6 +26,9 @@ type KontenItem = {
   lokasi_kota: string | null;
   properti_nama: string | null;
   target_insight_nama: string | null;
+  jam_tayang: string | null;
+  current_attempt: number | null;
+  tahap_aktif: { tahap: string; attempt: number; tersedia_at: string; batas_at: string | null; durasi_menit: number } | null;
 };
 
 type FilterState = {
@@ -46,9 +52,7 @@ function buildPlatformStr(platform: string | null, tipe: string | null): string 
   return platform.split(', ').map(p => `${p} - ${label}`).join(', ');
 }
 
-const USER_MAP: Record<string, string> = {
-  '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
-};
+const USER_MAP: Record<string, string> = USER_ROLES;
 
 const ROLE_STATUSES: Record<string, string[]> = {
   head_multimedia: ['pending_head_multimedia'],
@@ -169,11 +173,20 @@ export default function ApprovalPage() {
   const [allJenisKonten, setAllJenisKonten] = useState<string[]>([]);
   const [allAkun, setAllAkun] = useState<string[]>([]);
   const [approvalTab, setApprovalTab] = useState<'tugas-saya' | 'semua-proses'>('tugas-saya');
+  const [nowIso, setNowIso] = useState('');
+  const [tayangMap, setTayangMap] = useState<Record<number, { status_tayang: Tayang; tahap_over: TahapTerlambat[] }>>({});
 
   function loadData(uid: string) {
     setUserId(uid);
     setRole(USER_MAP[uid] ?? '');
     fetch('/api/konten').then(r => r.json()).then(setList);
+    fetch('/api/sla/monitoring', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then((m: { konten: { id: number; status_tayang: Tayang; tahap_over: TahapTerlambat[] }[] } | null) => {
+        if (m) setTayangMap(Object.fromEntries(m.konten.map(x => [x.id, { status_tayang: x.status_tayang, tahap_over: x.tahap_over }])));
+      })
+      .catch(() => {});
+    fetch('/api/sim-clock', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(c => { if (c) setNowIso(c.now); });
   }
 
   useEffect(() => {
@@ -189,6 +202,8 @@ export default function ApprovalPage() {
     return () => window.removeEventListener('user-changed', handler);
   }, []);
 
+
+  useClockRefresh(() => loadData(localStorage.getItem('active_user_id') ?? ''));
 
   const validStatuses = approvalTab === 'semua-proses' ? ALL_PROSES_STATUSES : (ROLE_STATUSES[role] ?? []);
   const safeList = Array.isArray(list) ? list : [];
@@ -407,6 +422,9 @@ export default function ApprovalPage() {
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">PIC</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Lokasi</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Target Insight</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Batas Approval</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Sisa Waktu</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Status Tayang</th>
                 {approvalTab === 'semua-proses' && (
                   <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
                 )}
@@ -417,8 +435,21 @@ export default function ApprovalPage() {
               {pagedTasks.map((k, idx) => (
                 <tr key={k.id} className="hover:bg-slate-50 transition-colors">
                   <td className="px-4 py-3.5 text-slate-400 text-xs">{(safePage - 1) * pageSize + idx + 1}</td>
-                  <td className="px-4 py-3.5 text-slate-400 text-xs font-mono whitespace-nowrap">{formatKontenKode(k)}</td>
-                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatDateDMY(k.tanggal_tayang)}</td>
+                  <td className="px-4 py-3.5 text-slate-400 text-xs font-mono whitespace-nowrap">
+                    {formatKontenKode(k)}
+                    {(k.current_attempt ?? 1) > 1 && (
+                      <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-100 text-red-700 font-sans">Revisi ke-{(k.current_attempt ?? 1) - 1}</span>
+                    )}
+                    {(tayangMap[k.id]?.tahap_over ?? []).filter(o => o.tahap === 'produksi' || o.tahap === 'revisi').map((o, i) => (
+                      <span key={i} className="mt-1 flex w-fit items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 font-sans whitespace-nowrap">
+                        {o.tahap === 'produksi' ? 'Produksi' : 'Revisi'} terlambat {fmtDurasi(o.over_menit)}
+                      </span>
+                    ))}
+                  </td>
+                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
+                    {formatDateDMY(k.tanggal_tayang)}
+                    {k.jam_tayang && <span className="block text-xs font-semibold text-blue-600">{fmtJam(k.jam_tayang)} WIB</span>}
+                  </td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{k.akun_nama ?? '-'}</td>
                   <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{buildPlatformStr(k.platform_nama, k.tipe_lokasi)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[110px] truncate">{k.tipe_konten_nama ?? '-'}</td>
@@ -426,6 +457,24 @@ export default function ApprovalPage() {
                   <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatPicLabel(k.pic_name)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasiStr(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
+                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap tabular-nums">{k.tahap_aktif?.batas_at ? (
+                    <>
+                      {fmtJam(k.tahap_aktif.batas_at)}
+                      <span className="block text-xs text-slate-400">{wibDateStr(new Date(k.tahap_aktif.batas_at)).split('-').reverse().join('-')}</span>
+                    </>
+                  ) : '-'}</td>
+                  <td className="px-4 py-3.5 whitespace-nowrap tabular-nums">
+                    {(() => {
+                      if (!k.tahap_aktif?.batas_at || !nowIso) return <span className="text-slate-400">-</span>;
+                      const sisa = diffMinutes(new Date(k.tahap_aktif.batas_at), new Date(nowIso));
+                      return sisa >= 0
+                        ? <span className={sisa <= 5 ? 'text-amber-600 font-semibold' : 'text-slate-600'}>{fmtDurasi(sisa)}</span>
+                        : <span className="text-red-600 font-semibold">Terlambat {fmtDurasi(-sisa)}</span>;
+                    })()}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    {tayangMap[k.id] ? <StatusTayangChip chip={tayangMap[k.id].status_tayang} /> : <span className="text-slate-400">-</span>}
+                  </td>
                   {approvalTab === 'semua-proses' && (
                     <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
                   )}

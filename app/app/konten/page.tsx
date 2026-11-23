@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
-import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
+import { TAHAP_LABEL, TahapKode, diffMinutes, fmtDurasi, fmtJam, peringatanMulaiAwal, unggahMulai, wibDateStr } from '@/lib/sla';
+import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_ROLES, isPicOf, splitPicNames, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
 type Konten = {
@@ -11,6 +13,13 @@ type Konten = {
   judul: string;
   tanggal_tayang: string;
   tanggal_produksi: string | null;
+  plotted_at: string | null;
+  bobot: string | null;
+  produksi_durasi_menit: number | null;
+  produksi_rencana: { rencana_mulai: string | null; rencana_selesai: string | null } | null;
+  tahap_aktif: { tahap: string; attempt: number; tersedia_at: string; batas_at: string | null; durasi_menit: number; rencana_mulai: string | null } | null;
+  jam_tayang: string | null;
+  perlu_plot_ulang: boolean | null;
   workflow_status: string;
   pic_name: string | null;
   platform_nama: string | null;
@@ -33,6 +42,8 @@ type Platform = { id: number; nama: string };
 
 const STATUS_OPTIONS = [
   { value: '', label: 'Semua Status' },
+  { value: 'belum_ada_jam_tayang', label: 'Belum Ada Jam Tayang' },
+  { value: 'menunggu_plotting', label: 'Menunggu Plotting' },
   { value: 'to_do', label: 'To-Do' },
   { value: 'on_progress', label: 'On Progress' },
   { value: 'pending_head_multimedia', label: 'Pending Head Multimedia' },
@@ -52,6 +63,8 @@ const PENDING_APPROVAL_STATUSES = ['pending_head_multimedia', 'pending_head_dm',
 
 const STATUS_TABS = [
   { value: '', label: 'Semua' },
+  { value: 'belum_ada_jam_tayang', label: 'Belum Ada Jam Tayang' },
+  { value: 'menunggu_plotting', label: 'Menunggu Plotting' },
   { value: 'to_do', label: 'To-Do' },
   { value: 'on_progress', label: 'On-Progress' },
   { value: 'pending_approval_all', label: 'Pending Approval' },
@@ -68,6 +81,8 @@ const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent';
 
 const STATUS_LABELS: Record<string, string> = {
+  belum_ada_jam_tayang: 'Belum Ada Jam Tayang',
+  menunggu_plotting: 'Menunggu Plotting',
   to_do: 'To-Do',
   on_progress: 'On Progress',
   pending_head_multimedia: 'Pending Head Multimedia',
@@ -137,6 +152,8 @@ const EXCEL_HEADERS = [
 ];
 
 const SUMMARY_STATUS_KEYS = [
+  { key: 'belum_ada_jam_tayang', label: 'Belum Ada Jam Tayang' },
+  { key: 'menunggu_plotting', label: 'Menunggu Plotting' },
   { key: 'to_do', label: 'To-Do' },
   { key: 'on_progress', label: 'On Progress' },
   { key: 'pending_head_multimedia', label: 'Pending Head Multimedia' },
@@ -151,9 +168,9 @@ const SUMMARY_STATUS_KEYS = [
 ];
 
 const EXPORTER_NAMES: Record<string, string> = {
-  '1': 'Anggri - Tim Video',
-  '2': 'Putri - Tim Desain',
-  '3': 'Sikin - Tim Desain',
+  '1': 'Anggri Nugroho - Tim Video',
+  '2': 'Rahmat - Tim Sosmed',
+  '3': 'Arif Hendrawan - Tim Desain',
   '4': 'Fadli Hartanto - Manager SMBD',
   '5': 'Ridlo S. Nugroho - Head Multimedia',
   '6': 'Saskia Ekky - Head Digital Marketing',
@@ -338,13 +355,13 @@ function DateRangePicker({
 }
 
 type FilterState = {
-  status: string; platform: string;
+  status: string; platform: string; jamTayang: string; plotting: string;
   tanggalDari: string; tanggalSampai: string;
   akun: string; jenisKonten: string; pic: string;
   targetInsight: string; materi: string; lokasi: LokasiFilterState;
 };
 const EMPTY_FILTER: FilterState = {
-  status: '', platform: '', tanggalDari: '', tanggalSampai: '',
+  status: '', platform: '', jamTayang: '', plotting: '', tanggalDari: '', tanggalSampai: '',
   akun: '', jenisKonten: '', pic: '', targetInsight: '', materi: '',
   lokasi: EMPTY_LOKASI_FILTER,
 };
@@ -582,16 +599,21 @@ export default function KontenPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  const [nowIso, setNowIso] = useState('');
+
   function loadList() {
+    fetch('/api/sim-clock', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(c => { if (c) setNowIso(c.now); }).catch(() => {});
     fetch('/api/konten')
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(data => { if (Array.isArray(data)) setList(data); })
+      .then(data => { if (Array.isArray(data)) setList(data); window.dispatchEvent(new Event('konten-changed')); })
       .catch(err => console.error('loadList failed:', err));
   }
 
+  useClockRefresh(loadList);
+
   useEffect(() => {
     const id = localStorage.getItem('active_user_id');
-    const roles: Record<string, string> = { '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm' };
+    const roles = USER_ROLES;
     setUserId(id ?? '');
     setRole(roles[id ?? ''] ?? '');
 
@@ -617,13 +639,15 @@ export default function KontenPage() {
     loadList();
   }
 
-  async function doMulaiKerjakan(id: number) {
+  async function doMulaiKerjakan(id: number, rencanaMulai?: string | null) {
     if (mulaiLoading.has(id)) return;
+    const peringatan = peringatanMulaiAwal(rencanaMulai, nowIso);
+    if (peringatan && !window.confirm(peringatan)) return;
     setMulaiLoading(prev => new Set(prev).add(id));
-    const res = await fetch(`/api/konten/${id}`, {
-      method: 'PATCH',
+    const res = await fetch(`/api/konten/${id}/mulai`, {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workflow_status: 'on_progress' }),
+      body: JSON.stringify({ user_id: userId }),
     });
     setMulaiLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
     if (!res.ok) {
@@ -731,6 +755,8 @@ export default function KontenPage() {
   // Tab counts (from full list, unfiltered)
   const tabCounts: Record<string, number> = {
     '': safeList.length,
+    belum_ada_jam_tayang: safeList.filter(k => k.workflow_status === 'belum_ada_jam_tayang').length,
+    menunggu_plotting: safeList.filter(k => k.workflow_status === 'menunggu_plotting').length,
     to_do: safeList.filter(k => k.workflow_status === 'to_do').length,
     on_progress: safeList.filter(k => k.workflow_status === 'on_progress').length,
     pending_approval_all: safeList.filter(k => PENDING_APPROVAL_STATUSES.includes(k.workflow_status)).length,
@@ -753,11 +779,13 @@ export default function KontenPage() {
       if (f.status && k.workflow_status !== f.status) return false;
     }
     if (f.platform && !k.platform_nama?.split(', ').includes(f.platform)) return false;
+    if (f.jamTayang && (f.jamTayang === 'sudah') !== !!k.jam_tayang) return false;
+    if (f.plotting && (f.plotting === 'sudah') !== !!k.plotted_at) return false;
     if (f.tanggalDari && toLocalDateStr(k.tanggal_tayang) < f.tanggalDari) return false;
     if (f.tanggalSampai && toLocalDateStr(k.tanggal_tayang) > f.tanggalSampai) return false;
     if (f.akun && k.akun_nama !== f.akun) return false;
     if (f.jenisKonten && k.jenis_konten_nama !== f.jenisKonten) return false;
-    if (f.pic && k.pic_name !== f.pic) return false;
+    if (f.pic && !splitPicNames(k.pic_name).includes(f.pic)) return false;
     if (f.targetInsight && !k.target_insight_nama?.split(', ').includes(f.targetInsight)) return false;
     if (f.materi && !k.materi?.toLowerCase().includes(f.materi.toLowerCase())) return false;
     if (f.lokasi.tipe) {
@@ -815,6 +843,9 @@ export default function KontenPage() {
   const byJenis = allJenisKonten.length > 0
     ? allJenisKonten.map(nama => [nama, countByJenis[nama] ?? 0] as [string, number]).sort((a, b) => b[1] - a[1])
     : Object.entries(countByJenis).sort((a, b) => b[1] - a[1]);
+
+  const sudahJamTayang = safeList.filter(k => !!k.jam_tayang).length;
+  const sudahPlotting = safeList.filter(k => !!k.plotted_at).length;
 
   const totalPages = Math.ceil(filtered.length / pageSize);
   const safePage = Math.min(currentPage, Math.max(1, totalPages));
@@ -993,6 +1024,32 @@ export default function KontenPage() {
                 </div>
               )}
 
+              {/* Jam Tayang: sudah atau belum diset Head Digital Marketing */}
+              <div>
+                <p className="text-xs font-medium text-slate-500 mb-1.5">Jam Tayang</p>
+                <div className="relative">
+                  <select className={selCls} value={pendingFilter.jamTayang} onChange={e => setPendingFilter(f => ({ ...f, jamTayang: e.target.value }))}>
+                    <option value="">Semua</option>
+                    <option value="sudah">Sudah diset</option>
+                    <option value="belum">Belum diset</option>
+                  </select>
+                  <ChevronDown />
+                </div>
+              </div>
+
+              {/* Plotting: sudah atau belum diplot Head Multimedia */}
+              <div>
+                <p className="text-xs font-medium text-slate-500 mb-1.5">Plotting</p>
+                <div className="relative">
+                  <select className={selCls} value={pendingFilter.plotting} onChange={e => setPendingFilter(f => ({ ...f, plotting: e.target.value }))}>
+                    <option value="">Semua</option>
+                    <option value="sudah">Sudah diplotting</option>
+                    <option value="belum">Belum diplotting</option>
+                  </select>
+                  <ChevronDown />
+                </div>
+              </div>
+
               {/* Platform */}
               <div>
                 <p className="text-xs font-medium text-slate-500 mb-1.5">Platform</p>
@@ -1046,6 +1103,13 @@ export default function KontenPage() {
                 {jenis} <span className="font-bold text-blue-900">({count})</span>
               </span>
             ))}
+            <span className="w-px bg-slate-200 self-stretch shrink-0" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-emerald-50 text-emerald-700 font-medium border border-emerald-100">
+              Sudah set jam tayang <span className="font-bold text-emerald-900">{sudahJamTayang}/{totalAll}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-violet-50 text-violet-700 font-medium border border-violet-100">
+              Sudah plotting <span className="font-bold text-violet-900">{sudahPlotting}/{totalAll}</span>
+            </span>
           </div>
         </div>
       )}
@@ -1064,6 +1128,9 @@ export default function KontenPage() {
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Konten</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Jenis Konten</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">PIC</th>
+              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Bobot</th>
+              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Tgl Produksi</th>
+              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Sisa Waktu</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Lokasi</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Target Insight</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
@@ -1080,12 +1147,59 @@ export default function KontenPage() {
                     {k.materi ?? '-'}
                   </Link>
                 </td>
-                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatDateDMY(k.tanggal_tayang)}</td>
+                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
+                  {formatDateDMY(k.tanggal_tayang)}
+                  {k.jam_tayang
+                    ? <span className="block text-xs font-semibold text-blue-600">{fmtJam(k.jam_tayang)} WIB</span>
+                    : <span className="block text-xs text-slate-400">jam belum diset</span>}
+                </td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{k.akun_nama ?? '-'}</td>
                 <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{buildPlatformStr(k.platform_nama, k.tipe_lokasi)}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[110px] truncate">{k.tipe_konten_nama ?? '-'}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{k.jenis_konten_nama ?? '-'}</td>
                 <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatPicLabel(k.pic_name)}</td>
+                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
+                  {k.plotted_at && k.bobot
+                    ? `${k.bobot === 'major' ? 'Major' : 'Minor'}${k.produksi_durasi_menit ? ` · ${fmtDurasi(k.produksi_durasi_menit)}` : ''}`
+                    : '-'}
+                </td>
+                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
+                  {k.plotted_at && k.tanggal_produksi ? formatDateDMY(k.tanggal_produksi) : '-'}
+                  {k.plotted_at && k.produksi_rencana?.rencana_mulai && k.produksi_rencana.rencana_selesai && (
+                    <span className="block text-xs font-semibold text-blue-600">{fmtJam(k.produksi_rencana.rencana_mulai)}–{fmtJam(k.produksi_rencana.rencana_selesai)} WIB</span>
+                  )}
+                </td>
+                {(() => {
+                  // sisa waktu mengikuti tahap yang sedang berjalan: produksi, revisi, approval, atau upload
+                  const t = k.tahap_aktif && k.tahap_aktif.batas_at && !['done', 'cancelled', 'taken_down'].includes(k.workflow_status) ? k.tahap_aktif : null;
+                  if (!t) return <td className="px-4 py-3.5 text-slate-400">-</td>;
+                  const label = TAHAP_LABEL[t.tahap as TahapKode] ?? t.tahap;
+                  const tgl = (iso: string) => wibDateStr(new Date(iso)).split('-').reverse().join('-');
+                  const nowMs = nowIso ? new Date(nowIso).getTime() : null;
+                  // jadwal upload belum dibuka: hitung mundur belum berjalan
+                  if (t.tahap === 'unggah' && nowMs !== null) {
+                    const buka = unggahMulai(new Date(t.tersedia_at), t.rencana_mulai ? new Date(t.rencana_mulai) : null);
+                    if (nowMs < buka.getTime()) {
+                      return (
+                        <td className="px-4 py-3.5 tabular-nums min-w-[200px]">
+                          <span className="text-slate-400">-</span>
+                          <span className="block text-xs text-slate-400 max-w-[220px]">Jadwal upload dibuka {fmtJam(buka.toISOString())} {tgl(buka.toISOString())}</span>
+                        </td>
+                      );
+                    }
+                  }
+                  const sisa = nowIso ? diffMinutes(new Date(t.batas_at!), new Date(nowIso)) : null;
+                  const batasKuning = ['head_multimedia', 'head_dm', 'manager_smbd'].includes(t.tahap) ? 5 : 15;
+                  return (
+                    <td className="px-4 py-3.5 tabular-nums min-w-[200px]">
+                      {sisa === null ? <span className="text-slate-400">-</span>
+                        : sisa >= 0
+                          ? <span className={sisa <= batasKuning ? 'text-amber-600 font-semibold' : 'text-slate-600'}>{fmtDurasi(sisa)}</span>
+                          : <span className="text-red-600 font-semibold">Terlambat {fmtDurasi(-sisa)}</span>}
+                      <span className="block text-xs text-slate-400 max-w-[220px]">{label} · batas {fmtJam(t.batas_at)} {tgl(t.batas_at!)}</span>
+                    </td>
+                  );
+                })()}
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasi(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
                 <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
@@ -1103,7 +1217,31 @@ export default function KontenPage() {
                         </svg>
                       </button>
                     )}
-                    {USER_NAMES[userId] === k.pic_name && canSubmitLink(k.workflow_status) && (
+                    {role === 'head_dm' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(k.workflow_status) && (
+                      <Link
+                        href={`/konten/${k.id}/jam-tayang`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-700 hover:bg-cyan-50 transition-colors"
+                        title={k.jam_tayang ? 'Ubah Jam Tayang' : 'Set Jam Tayang'}
+                        aria-label={`Set jam tayang: ${k.materi ?? k.id}`}
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                      </Link>
+                    )}
+                    {role === 'head_multimedia' && ['menunggu_plotting', 'to_do'].includes(k.workflow_status) && (
+                      <Link
+                        href={`/konten/${k.id}/plotting`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-700 hover:bg-indigo-50 transition-colors"
+                        title={k.workflow_status === 'to_do' ? 'Ubah Plotting' : 'Plotting Staff'}
+                        aria-label={`Plotting: ${k.materi ?? k.id}`}
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                        </svg>
+                      </Link>
+                    )}
+                    {isPicOf(userId, k.pic_name) && canSubmitLink(k.workflow_status) && (
                       <button
                         onClick={() => openLinkModal(k.id, k.workflow_status)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
@@ -1115,9 +1253,9 @@ export default function KontenPage() {
                         </svg>
                       </button>
                     )}
-                    {k.workflow_status === 'to_do' && (
+                    {k.workflow_status === 'to_do' && isPicOf(userId, k.pic_name) && (
                       <button
-                        onClick={() => doMulaiKerjakan(k.id)}
+                        onClick={() => doMulaiKerjakan(k.id, k.produksi_rencana?.rencana_mulai)}
                         disabled={mulaiLoading.has(k.id)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-green-600 hover:bg-green-50 transition-colors disabled:opacity-50 cursor-pointer"
                         title="Mulai Kerjakan"
@@ -1202,7 +1340,7 @@ export default function KontenPage() {
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={12} className="px-5 py-12 text-center text-slate-400">
+                <td colSpan={15} className="px-5 py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <svg className="w-8 h-8 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />

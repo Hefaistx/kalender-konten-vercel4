@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import LokasiPicker, { type LokasiValue } from '../../components/LokasiPicker';
-import { formatPicLabel } from '@/lib/pic-utils';
+import { USER_ROLES } from '@/lib/pic-utils';
 
 type Option = { id: number; nama: string };
 type PicOption = { id: number; nama: string };
@@ -87,7 +87,7 @@ export default function NewKontenPage() {
   const [masters, setMasters] = useState<Record<string, Option[]>>({});
   const [jenisKontenList, setJenisKontenList] = useState<JenisKontenOption[]>([]);
   const [form, setForm] = useState({
-    tanggal_produksi: '', tanggal_tayang: '',
+    tanggal_tayang: '',
     akun_id: '', jenis_konten_id: '', tipe_konten_id: '',
     pic_id: '',
     catatan: '', referensi_konten: '', materi: '',
@@ -99,7 +99,6 @@ export default function NewKontenPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    const USER_ROLES: Record<string, string> = { '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm' };
     const uid = localStorage.getItem('active_user_id') ?? '';
     if (USER_ROLES[uid] === 'tim_sosmed') { router.replace('/konten'); return; }
 
@@ -115,8 +114,6 @@ export default function NewKontenPage() {
     }).catch(err => console.error('Gagal memuat master data:', err));
   }, []);
 
-  const selectedJK = jenisKontenList.find(j => String(j.id) === form.jenis_konten_id);
-  const picOptions: PicOption[] = selectedJK?.pics ?? [];
 
   const platformList = masters['platform'] ?? [];
 
@@ -142,7 +139,6 @@ export default function NewKontenPage() {
     if (!form.akun_id) missing.push('Akun');
     if (platformIds.length === 0) missing.push('Platform');
     if (!form.jenis_konten_id) missing.push('Jenis Konten');
-    if (!form.pic_id) missing.push('PIC');
     if (targetInsightIds.length === 0) missing.push('Target Insight');
     if (!lokasi.tipe_lokasi) {
       missing.push('Lokasi');
@@ -184,12 +180,10 @@ export default function NewKontenPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">Informasi Dasar</h2>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Tanggal Produksi">
-              <input type="date" className={inputCls} value={form.tanggal_produksi} onChange={e => set('tanggal_produksi', e.target.value)} />
-            </Field>
-            <Field label="Tanggal Tayang" required>
+            <Field label="Tanggal Tayang (rencana)" required>
               <input type="date" className={inputCls} value={form.tanggal_tayang} onChange={e => set('tanggal_tayang', e.target.value)} />
             </Field>
+            <p className="text-xs text-slate-400 col-span-2 -mt-2">Jam tayang diset Head Digital Marketing. Tanggal produksi diisi Head Multimedia saat plotting.</p>
           </div>
         </div>
 
@@ -221,22 +215,10 @@ export default function NewKontenPage() {
                 </select>
               </SelectWrapper>
             </Field>
-            <Field label="PIC" required>
-              <SelectWrapper>
-                <select
-                  className={selectCls}
-                  value={form.pic_id}
-                  onChange={e => set('pic_id', e.target.value)}
-                  disabled={!form.jenis_konten_id}
-                >
-                  <option value="">
-                    {form.jenis_konten_id
-                      ? picOptions.length > 0 ? '-- Pilih --' : '— Belum ada PIC —'
-                      : '-- Pilih jenis konten dahulu --'}
-                  </option>
-                  {picOptions.map(p => <option key={p.id} value={p.id}>{formatPicLabel(p.nama)}</option>)}
-                </select>
-              </SelectWrapper>
+            <Field label="PIC">
+              <p className="w-full border border-dashed border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-slate-50 text-slate-500">
+                Diisi Head Multimedia saat plotting, setelah jam tayang ditetapkan.
+              </p>
             </Field>
             <Field label="Konten">
               <SelectWrapper>

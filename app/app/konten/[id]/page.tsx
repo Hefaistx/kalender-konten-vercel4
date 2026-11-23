@@ -3,11 +3,9 @@
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
-import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
-
-const USER_ROLES: Record<string, string> = {
-  '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
-};
+import { fmtJam, fmtWib, fmtDurasi, peringatanMulaiAwal, TAHAP_LABEL } from '@/lib/sla';
+import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { formatPicLabel, formatUserLabel, formatKontenKode, USER_ROLES, isPicOf, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 
 const LOKASI_TYPE_LABELS: Record<string, string> = {
   lokasi: 'Lokasi',
@@ -21,6 +19,15 @@ type Upload = { id: number; tipe: string; bukti: string; uploader_name: string; 
 type Approval = { id: number; tipe: string; tahap: number | null; submission_id: number | null; action: string; alasan: string; foto_revisi: string | null; approver_name: string; created_at: string };
 type LinkSubmission = { id: number; tahap: number; link: string; submitted_by_name: string; created_at: string };
 type TargetInsight = { id: number; nama: string };
+type TahapRow = {
+  id: number; tahap: string; attempt: number; durasi_menit: number; tingkat_revisi: string | null;
+  rencana_mulai: string | null; rencana_selesai: string | null; tersedia_at: string | null; mulai_at: string | null;
+  selesai_at: string | null; batas_at: string | null; hasil: string | null; over_menit: number | null; keputusan: string | null;
+};
+type ProjectionData = {
+  stages: { tahap: string; mulai: string; selesai: string }[];
+  selesaiUnggah: string; kelebihanMenit: number; melewatiJamTayang: boolean;
+};
 type KontenPlatform = { id: number; nama: string; link_upload: string | null };
 type Konten = {
   id: number; judul: string; tanggal_tayang: string; tanggal_produksi: string;
@@ -32,6 +39,13 @@ type Konten = {
   catatan: string; referensi_konten: string; materi: string; link_konten: string | null;
   properti: Properti[]; uploads: Upload[]; approvals: Approval[]; link_submissions: LinkSubmission[];
   platforms: KontenPlatform[];
+  tanggal_tayang_str: string; tanggal_produksi_str: string | null;
+  jam_tayang: string | null; jam_manager: string | null; plotted_at: string | null; perlu_plot_ulang: boolean;
+  current_attempt: number; plotting_warnings: string[] | null; kelebihan_tayang_menit: number | null;
+  now: string; pics: { id: number; nama: string }[]; tahap: TahapRow[];
+  projection: ProjectionData | null;
+  tingkat_revisi_options: { id: number; tingkat: string; durasi_menit: number }[];
+  bobot: { id: number; bobot: string; durasi_menit: number } | null;
 };
 
 const STAGE_LABELS: Record<number, string> = { 1: 'Head Multimedia', 2: 'Head Digital Marketing', 3: 'Manager SMBD' };
@@ -106,6 +120,196 @@ type TimelineEvent = {
   foto?: string | null;
 };
 
+function HasilTahap({ t, now }: { t: TahapRow; now: string }) {
+  if (t.selesai_at) {
+    return t.hasil === 'over'
+      ? <span className="text-red-600 font-semibold">Terlambat {t.over_menit} menit</span>
+      : <span className="text-emerald-600 font-semibold">Tepat waktu</span>;
+  }
+  if (t.tersedia_at) {
+    const lewat = t.batas_at && new Date(now) > new Date(t.batas_at);
+    return lewat ? <span className="text-red-600 font-semibold">Melewati batas</span> : <span className="text-blue-600 font-semibold">Berjalan</span>;
+  }
+  return <span className="text-slate-400">Belum</span>;
+}
+
+/** Jam aktual satu tahap. Upload dan approval dihitung sejak jadwalnya dibuka (rencana mulai), bukan sejak konten tersedia. */
+function aktualTahap(t: TahapRow, now: string): string {
+  let mulai = t.mulai_at ?? t.tersedia_at;
+  if (!mulai) return '-';
+  const berjadwal = t.tahap === 'unggah' || t.tahap === 'head_multimedia' || t.tahap === 'head_dm' || t.tahap === 'manager_smbd';
+  if (berjadwal && t.rencana_mulai && new Date(t.rencana_mulai) > new Date(mulai)) {
+    if (t.selesai_at && new Date(t.selesai_at) < new Date(t.rencana_mulai)) return `${fmtJam(t.selesai_at)} (lebih awal)`;
+    if (!t.selesai_at && new Date(now) < new Date(t.rencana_mulai)) return t.tahap === 'unggah' ? 'Menunggu jadwal upload' : 'Menunggu jadwal approval';
+    mulai = t.rencana_mulai;
+  }
+  return `${fmtJam(mulai)} - ${t.selesai_at ? fmtJam(t.selesai_at) : '...'}`;
+}
+
+const thSla = 'px-3 py-2 font-semibold text-xs uppercase tracking-wide';
+
+/** Satu tabel tahap. Kolom Rencana hanya dipakai pada pengerjaan awal dan publikasi (revisi tidak punya rencana). */
+function TahapTable({ rows, now, rencana }: { rows: TahapRow[]; now: string; rencana: boolean }) {
+  return (
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="bg-blue-900 text-white text-left">
+          <th className={thSla}>Tahap</th>
+          {rencana && <th className={thSla}>Rencana</th>}
+          <th className={thSla}>Aktual</th>
+          <th className={thSla}>Batas</th>
+          <th className={thSla}>Hasil</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-200">
+        {rows.map(t => (
+          <tr key={t.id}>
+            <td className="px-3 py-2 font-medium text-slate-700 whitespace-nowrap">
+              {TAHAP_LABEL[t.tahap as keyof typeof TAHAP_LABEL] ?? t.tahap}{t.tingkat_revisi ? ` (${t.tingkat_revisi})` : ''}
+            </td>
+            {rencana && <td className="px-3 py-2 text-slate-500 tabular-nums whitespace-nowrap">{t.rencana_mulai ? `${fmtJam(t.rencana_mulai)} - ${fmtJam(t.rencana_selesai)}` : '-'}</td>}
+            <td className="px-3 py-2 text-slate-500 tabular-nums whitespace-nowrap">{aktualTahap(t, now)}</td>
+            <td className="px-3 py-2 text-slate-500 tabular-nums">{fmtJam(t.batas_at)}</td>
+            <td className="px-3 py-2"><HasilTahap t={t} now={now} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Kelompok per putaran: putaran yang sudah lewat diciutkan jadi satu baris ringkasan, bisa dibuka. */
+function RoundGroup({ title, summary, rows, now, rencana, defaultOpen }: {
+  title: string; summary?: string; rows: TahapRow[]; now: string; rencana: boolean; defaultOpen: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="rounded-lg border border-slate-200 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
+        className="w-full flex items-center justify-between gap-3 px-3 py-2.5 bg-slate-50 hover:bg-slate-100 text-left cursor-pointer"
+      >
+        <span className="text-sm font-semibold text-slate-700">{title}</span>
+        <span className="flex items-center gap-2 text-xs text-slate-500">
+          {summary}
+          <svg className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </span>
+      </button>
+      {open && <div className="overflow-x-auto"><TahapTable rows={rows} now={now} rencana={rencana} /></div>}
+    </div>
+  );
+}
+
+/**
+ * Rangkaian tahap dikelompokkan menurut putaran: Pengerjaan awal, Revisi 1, Revisi 2, ..., lalu Publikasi paling bawah.
+ * Baris urut kejadian (id). Tahap yang tidak sempat berjalan karena putarannya ditolak lebih dulu tidak ditampilkan.
+ */
+function buildRounds(rows: TahapRow[]) {
+  const sorted = [...rows].filter(t => t.tahap !== 'unggah').sort((a, b) => a.id - b.id);
+  const groups: { title: string; rows: TahapRow[]; awal: boolean }[] = [{ title: 'Pengerjaan awal', rows: [], awal: true }];
+  for (const t of sorted) {
+    if (t.tahap === 'revisi') groups.push({ title: `Revisi ${groups.length}${t.tingkat_revisi ? ` (${t.tingkat_revisi})` : ''}`, rows: [], awal: false });
+    groups[groups.length - 1].rows.push(t);
+  }
+  return groups.map((g, i) => {
+    const berikutnya = i < groups.length - 1;
+    const tampil = berikutnya ? g.rows.filter(t => t.tersedia_at || t.mulai_at || t.selesai_at) : g.rows;
+    const tolak = g.rows.find(t => t.keputusan === 'reject');
+    return { ...g, rows: tampil, berikutnya, summary: tolak ? `Ditolak ${TAHAP_LABEL[tolak.tahap as keyof typeof TAHAP_LABEL] ?? tolak.tahap} ${fmtJam(tolak.selesai_at)}` : undefined };
+  });
+}
+
+function SlaPanel({ konten }: { konten: Konten }) {
+  if (!konten.plotted_at) {
+    const pesan: Record<string, string> = {
+      belum_ada_jam_tayang: 'Menunggu Head Digital Marketing menetapkan jam tayang.',
+      menunggu_plotting: konten.perlu_plot_ulang
+        ? 'Jam tayang berubah dan jadwal lama tidak valid. Head Multimedia perlu melakukan plotting ulang.'
+        : 'Jam tayang sudah ditetapkan. Menunggu Head Multimedia melakukan plotting (PIC, bobot, tanggal produksi, jam Manager).',
+    };
+    return <p className="text-sm text-slate-500">{pesan[konten.workflow_status] ?? 'Konten ini tidak memiliki jadwal SLA (data sebelum fitur Service Level).'}</p>;
+  }
+
+  const proj = konten.projection;
+  const done = konten.workflow_status === 'done' || konten.workflow_status === 'taken_down';
+  const warnings = konten.plotting_warnings ?? [];
+
+  return (
+    <div className="space-y-4">
+      {done ? (
+        <div className={`rounded-lg border px-4 py-3 text-sm ${(konten.kelebihan_tayang_menit ?? 0) > 0 ? 'bg-red-50 border-red-200 text-red-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+          <p className="font-semibold">
+            {(konten.kelebihan_tayang_menit ?? 0) > 0
+              ? `Link publikasi diunggah ${fmtDurasi(konten.kelebihan_tayang_menit ?? 0)} setelah jam tayang`
+              : 'Link publikasi diunggah sebelum jam tayang'}
+          </p>
+          <p className="text-xs mt-0.5">Jam tayang {fmtWib(konten.jam_tayang)}. Kelebihan waktu tayang: {konten.kelebihan_tayang_menit ?? 0} menit.</p>
+        </div>
+      ) : proj ? (
+        <div className={`rounded-lg border px-4 py-3 text-sm ${proj.melewatiJamTayang ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-blue-50 border-blue-200 text-blue-900'}`}>
+          <p className="font-semibold">
+            {proj.melewatiJamTayang
+              ? `Estimasi upload selesai ${fmtJam(proj.selesaiUnggah)}, ±${fmtDurasi(proj.kelebihanMenit)} melewati jam tayang ${fmtJam(konten.jam_tayang)}`
+              : `Estimasi upload selesai ${fmtJam(proj.selesaiUnggah)}, masih dalam jam tayang ${fmtJam(konten.jam_tayang)}`}
+          </p>
+          <p className="text-xs mt-1">
+            Perkiraan terburuk bila tiap tahap memakai batas penuh: {proj.stages.map(s => `${TAHAP_LABEL[s.tahap as keyof typeof TAHAP_LABEL] ?? s.tahap} ${fmtJam(s.mulai)}-${fmtJam(s.selesai)}`).join(' → ')}.
+            Informasi saja: jadwal rencana dan jam tayang tidak berubah.
+          </p>
+        </div>
+      ) : null}
+
+      {(() => {
+        // tahap yang melewati batasnya, terpisah dari status tayang konten
+        const nowMs = new Date(konten.now).getTime();
+        const over = konten.tahap
+          .map(t => {
+            const label = TAHAP_LABEL[t.tahap as keyof typeof TAHAP_LABEL] ?? t.tahap;
+            if (t.selesai_at) return t.hasil === 'over' && (t.over_menit ?? 0) > 0 ? `${label}${t.attempt > 1 && t.tahap !== 'unggah' ? ` (#${t.attempt})` : ''} +${fmtDurasi(t.over_menit ?? 0)}` : null;
+            if (t.tersedia_at && t.batas_at && nowMs > new Date(t.batas_at).getTime()) {
+              return `${label} +${fmtDurasi((nowMs - new Date(t.batas_at).getTime()) / 60_000)} (berjalan)`;
+            }
+            return null;
+          })
+          .filter((v): v is string => v !== null);
+        return over.length > 0 ? (
+          <p className="text-sm text-red-700"><span className="font-semibold">Tahap terlambat:</span> {over.join(', ')}.</p>
+        ) : (
+          <p className="text-sm text-slate-500"><span className="font-semibold">Tahap terlambat:</span> tidak ada.</p>
+        );
+      })()}
+
+      {warnings.length > 0 && (
+        <div className="space-y-1.5">
+          {warnings.map(w => <p key={w} className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Peringatan plotting: {w}</p>)}
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {buildRounds(konten.tahap).map(g => (
+          <RoundGroup
+            key={g.title}
+            title={g.title}
+            summary={g.berikutnya ? g.summary : undefined}
+            rows={g.rows}
+            now={konten.now}
+            rencana={g.awal}
+            defaultOpen={!g.berikutnya}
+          />
+        ))}
+        {konten.tahap.some(t => t.tahap === 'unggah') && (
+          <RoundGroup title="Publikasi" rows={konten.tahap.filter(t => t.tahap === 'unggah')} now={konten.now} rencana defaultOpen />
+        )}
+      </div>
+      <p className="text-xs text-slate-400">Waktu simulasi {fmtWib(konten.now)}. Jam SLA approver dihitung sejak konten tersedia untuknya, tidak lebih awal dari jadwal rencana tahap itu. Rencana hanya ada pada pengerjaan awal dan publikasi; putaran revisi tidak punya rencana.</p>
+    </div>
+  );
+}
+
 export default function KontenDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -120,6 +324,9 @@ export default function KontenDetailPage() {
   const [rejectAlasan, setRejectAlasan] = useState('');
   const [rejectFoto, setRejectFoto] = useState('');
   const [rejectLoading, setRejectLoading] = useState(false);
+  const [rejectTingkat, setRejectTingkat] = useState('');
+  const [mulaiLoading, setMulaiLoading] = useState(false);
+  const [mulaiError, setMulaiError] = useState('');
   const [rejectError, setRejectError] = useState('');
 
   const [submitLink, setSubmitLink] = useState('');
@@ -144,9 +351,11 @@ export default function KontenDetailPage() {
   const load = useCallback(async () => {
     const res = await fetch(`/api/konten/${id}`);
     if (res.ok) setKonten(await res.json());
+    window.dispatchEvent(new Event('konten-changed'));
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+  useClockRefresh(load);
 
   useEffect(() => {
     const uid = localStorage.getItem('active_user_id') ?? '';
@@ -160,6 +369,23 @@ export default function KontenDetailPage() {
     window.addEventListener('user-changed', handler);
     return () => window.removeEventListener('user-changed', handler);
   }, []);
+
+  async function doMulai() {
+    const produksi = konten?.tahap.find(t => t.tahap === 'produksi' && t.attempt === 1);
+    const peringatan = peringatanMulaiAwal(produksi?.rencana_mulai, konten?.now);
+    if (peringatan && !window.confirm(peringatan)) return;
+    setMulaiLoading(true);
+    setMulaiError('');
+    const res = await fetch(`/api/konten/${id}/mulai`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId }),
+    });
+    setMulaiLoading(false);
+    if (!res.ok) { setMulaiError((await res.json()).error ?? 'Gagal memulai'); return; }
+    window.dispatchEvent(new Event('konten-changed'));
+    load();
+  }
 
   async function doApprove() {
     setApproveLoading(true);
@@ -177,18 +403,21 @@ export default function KontenDetailPage() {
 
   async function doReject() {
     if (!rejectAlasan.trim()) { setRejectError('Keterangan wajib diisi'); return; }
+    if (konten?.plotted_at && !rejectTingkat) { setRejectError('Tingkat revisi wajib dipilih'); return; }
     setRejectLoading(true);
     const res = await fetch(`/api/konten/${id}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'reject', alasan: rejectAlasan.trim(), foto_revisi: rejectFoto.trim() || null, approver_user_id: userId }),
+      body: JSON.stringify({ action: 'reject', alasan: rejectAlasan.trim(), foto_revisi: rejectFoto.trim() || null, approver_user_id: userId, tingkat_revisi_id: rejectTingkat ? Number(rejectTingkat) : undefined }),
     });
     setRejectLoading(false);
     if (!res.ok) { setRejectError((await res.json()).error ?? 'Gagal submit'); return; }
     setRejectModal(false);
     setRejectAlasan('');
     setRejectFoto('');
+    setRejectTingkat('');
     setRejectError('');
+    window.dispatchEvent(new Event('konten-changed'));
     load();
   }
 
@@ -250,7 +479,7 @@ export default function KontenDetailPage() {
   const status = konten.workflow_status;
   const currentStage = STAGE_BY_ROLE[role];
   const isPendingApprovalForRole = !!currentStage && status === currentStage.pending;
-  const isOwnerPic = !!konten.pic_name && USER_NAMES[userId] === konten.pic_name;
+  const isOwnerPic = isPicOf(userId, konten.pic_name);
   const canSubmit = isOwnerPic && canSubmitLink(status);
   const lastRejectApproval = [...konten.approvals].reverse().find(a => a.action === 'reject');
 
@@ -338,7 +567,32 @@ export default function KontenDetailPage() {
               Informasi lengkap jadwal konten, lokasi tayang, PIC, target insight, dan riwayat perubahan.
             </p>
           </div>
-          <div className="flex gap-2 shrink-0">
+          <div className="flex gap-2 shrink-0 flex-wrap justify-end">
+            {role === 'head_dm' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(status) && (
+              <button
+                onClick={() => router.push(`/konten/${id}/jam-tayang`)}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 transition-colors cursor-pointer"
+              >
+                {konten.jam_tayang ? 'Ubah Jam Tayang' : 'Set Jam Tayang'}
+              </button>
+            )}
+            {role === 'head_multimedia' && ['menunggu_plotting', 'to_do'].includes(status) && (
+              <button
+                onClick={() => router.push(`/konten/${id}/plotting`)}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors cursor-pointer"
+              >
+                {status === 'to_do' ? 'Ubah Plotting' : 'Plotting Staff'}
+              </button>
+            )}
+            {status === 'to_do' && isOwnerPic && (
+              <button
+                onClick={doMulai}
+                disabled={mulaiLoading}
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {mulaiLoading ? 'Memulai...' : 'Mulai Kerjakan'}
+              </button>
+            )}
             {canEditKonten(status) && (
               <button
                 onClick={() => router.push(`/konten/${id}/edit`)}
@@ -363,6 +617,8 @@ export default function KontenDetailPage() {
         </div>
       </div>
 
+      {mulaiError && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{mulaiError}</p>}
+
       {/* Summary cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <SummaryCard
@@ -372,8 +628,8 @@ export default function KontenDetailPage() {
           icon={<svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" /></svg>}
         />
         <SummaryCard
-          label="Tanggal Tayang"
-          value={formatDateDMY(konten.tanggal_tayang)}
+          label="Tanggal & Jam Tayang"
+          value={konten.jam_tayang ? `${formatDateDMY(konten.tanggal_tayang)} ${fmtJam(konten.jam_tayang)}` : `${formatDateDMY(konten.tanggal_tayang)} (jam belum diset)`}
           iconBg="bg-blue-50" iconColor="text-blue-500"
           icon={<svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>}
         />
@@ -398,6 +654,9 @@ export default function KontenDetailPage() {
             <div className="grid grid-cols-2 gap-x-8 gap-y-4">
               <Detail label="Tanggal Produksi" value={formatDateDMY(konten.tanggal_produksi)} />
               <Detail label="Tanggal Tayang" value={formatDateDMY(konten.tanggal_tayang)} />
+              <Detail label="Jam Tayang (WIB)" value={konten.jam_tayang ? fmtJam(konten.jam_tayang) : null} />
+              <Detail label="Bobot Task" value={konten.bobot ? `${konten.bobot.bobot === 'major' ? 'Major' : 'Minor'} (${fmtDurasi(konten.bobot.durasi_menit)})` : null} />
+              <Detail label="Jam Approval Manager" value={konten.jam_manager ? fmtJam(konten.jam_manager) : null} />
               <Detail label="Akun" value={konten.akun_nama} />
               <Detail label="Jenis Konten" value={konten.jenis_konten_nama} />
               <Detail label="Konten" value={konten.tipe_konten_nama} />
@@ -419,9 +678,13 @@ export default function KontenDetailPage() {
               </div>
               <div>
                 <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-2">PIC</p>
-                {konten.pic_name ? (
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">{formatPicLabel(konten.pic_name)}</span>
-                ) : <span className="text-slate-400 text-sm">-</span>}
+                {konten.pics?.length ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {konten.pics.map(p => (
+                      <span key={p.id} className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">{formatPicLabel(p.nama)}</span>
+                    ))}
+                  </div>
+                ) : <span className="text-slate-400 text-sm">Diisi saat plotting</span>}
               </div>
               <div>
                 <p className="text-slate-400 text-xs uppercase tracking-wide font-semibold mb-2">Target Insight</p>
@@ -695,6 +958,10 @@ export default function KontenDetailPage() {
             </div>
           </Section>
 
+          <Section title="Service Level" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>}>
+            <SlaPanel konten={konten} />
+          </Section>
+
           <Section title="Ringkasan Approval per Tahap" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>}>
             <div className="overflow-hidden rounded-lg border border-slate-200">
               <table className="w-full text-sm">
@@ -799,7 +1066,7 @@ export default function KontenDetailPage() {
           {isPendingApprovalForRole && (
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex justify-end gap-2">
               <button
-                onClick={() => { setRejectModal(true); setRejectAlasan(''); setRejectFoto(''); setRejectError(''); }}
+                onClick={() => { setRejectModal(true); setRejectAlasan(''); setRejectFoto(''); setRejectTingkat(''); setRejectError(''); }}
                 className="flex items-center gap-1.5 px-4 py-2 bg-red-50 hover:bg-red-100 border border-red-300 text-red-600 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
@@ -935,6 +1202,24 @@ export default function KontenDetailPage() {
             <h2 className="text-base font-bold text-slate-900 mb-4">Tolak / Minta Revisi</h2>
             {rejectError && (
               <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{rejectError}</p>
+            )}
+            {konten.plotted_at && (
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Tingkat Revisi <span className="text-red-500">*</span>
+                </label>
+                <select
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  value={rejectTingkat}
+                  onChange={e => setRejectTingkat(e.target.value)}
+                >
+                  <option value="">-- Pilih --</option>
+                  {konten.tingkat_revisi_options.map(t => (
+                    <option key={t.id} value={t.id}>{t.tingkat} ({fmtDurasi(t.durasi_menit)})</option>
+                  ))}
+                </select>
+                <p className="text-xs text-slate-400 mt-1">Menentukan batas waktu revisi PIC. Durasi diambil dari Master Durasi Revisi.</p>
+              </div>
             )}
             <div className="mb-4">
               <label className="block text-sm font-medium text-slate-700 mb-1.5">

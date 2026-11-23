@@ -5,7 +5,19 @@ export async function GET() {
   try {
     const rows = await query(`
       SELECT k.*,
-        mp.nama AS pic_name,
+        (SELECT STRING_AGG(p.nama, ', ' ORDER BY p.nama)
+         FROM konten_pic kpp JOIN master_pic p ON p.id = kpp.pic_id
+         WHERE kpp.konten_id = k.id) AS pic_name,
+        (SELECT row_to_json(t) FROM (
+           SELECT tahap, attempt, tersedia_at, batas_at, durasi_menit, rencana_mulai
+           FROM konten_tahap
+           WHERE konten_id = k.id AND tersedia_at IS NOT NULL AND selesai_at IS NULL
+           ORDER BY id DESC LIMIT 1) t) AS tahap_aktif,
+        k.tanggal_tayang::text AS tanggal_tayang_str,
+        (SELECT b.bobot FROM master_bobot_task b WHERE b.id = k.bobot_id) AS bobot,
+        (SELECT kt.durasi_menit FROM konten_tahap kt WHERE kt.konten_id = k.id AND kt.tahap = 'produksi' AND kt.attempt = 1 LIMIT 1) AS produksi_durasi_menit,
+        (SELECT row_to_json(x) FROM (SELECT rencana_mulai, rencana_selesai FROM konten_tahap
+           WHERE konten_id = k.id AND tahap = 'produksi' AND attempt = 1 LIMIT 1) x) AS produksi_rencana,
         a.nama  AS akun_nama,
         j.nama  AS jenis_konten_nama,
         tc.nama AS tipe_konten_nama,
@@ -26,13 +38,12 @@ export async function GET() {
          JOIN master_platform plat ON plat.id = kplat.platform_id
          WHERE kplat.konten_id = k.id) AS platforms
       FROM konten k
-      LEFT JOIN master_pic mp ON mp.id = k.pic_id
       LEFT JOIN master_akun a ON a.id = k.akun_id
       LEFT JOIN master_jenis_konten j ON j.id = k.jenis_konten_id
       LEFT JOIN master_tipe_konten tc ON tc.id = k.tipe_konten_id
       LEFT JOIN konten_target_insights kti ON kti.konten_id = k.id
       LEFT JOIN master_target_insight ti ON ti.id = kti.target_insight_id
-      GROUP BY k.id, mp.nama, a.nama, j.nama, tc.nama
+      GROUP BY k.id, a.nama, j.nama, tc.nama
       ORDER BY k.created_at ASC
     `);
     return NextResponse.json(rows);
@@ -46,11 +57,11 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const {
-      judul, tanggal_tayang, tanggal_produksi,
+      judul, tanggal_tayang,
       akun_id, platform_ids, jenis_konten_id, tipe_konten_id,
       target_insight_ids,
       tipe_lokasi, lokasi_kota, properti_ids,
-      pic_id, catatan, referensi_konten, materi,
+      catatan, referensi_konten, materi,
     } = body;
 
     if (!judul?.trim() || !tanggal_tayang) {
@@ -59,29 +70,25 @@ export async function POST(req: NextRequest) {
     if (!akun_id || !Array.isArray(platform_ids) || platform_ids.length === 0 || !jenis_konten_id || !tipe_lokasi) {
       return NextResponse.json({ error: 'Akun, Platform, Jenis Konten, dan Lokasi wajib dipilih' }, { status: 400 });
     }
-    if (!pic_id) {
-      return NextResponse.json({ error: 'PIC wajib dipilih' }, { status: 400 });
-    }
     if (!Array.isArray(target_insight_ids) || target_insight_ids.length === 0) {
       return NextResponse.json({ error: 'Target Insight wajib dipilih minimal satu' }, { status: 400 });
     }
 
     const rows = await query(
       `INSERT INTO konten
-         (judul, tanggal_tayang, tanggal_produksi,
+         (judul, tanggal_tayang,
           akun_id, jenis_konten_id, tipe_konten_id,
-          pic_id, tipe_lokasi, lokasi_kota,
+          tipe_lokasi, lokasi_kota,
           catatan, referensi_konten, materi, workflow_status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
       [
         judul.trim(), tanggal_tayang,
-        tanggal_produksi || null,
         akun_id || null,
         jenis_konten_id || null, tipe_konten_id || null,
-        pic_id,
         tipe_lokasi || null, lokasi_kota || null,
         catatan || null, referensi_konten || null, materi || null,
-        'to_do',
+        // PIC dan tanggal produksi diisi Head Multimedia saat plotting, setelah Head Digital Marketing menetapkan jam tayang
+        'belum_ada_jam_tayang',
       ]
     );
 

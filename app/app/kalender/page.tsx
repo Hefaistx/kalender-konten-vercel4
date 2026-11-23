@@ -476,6 +476,8 @@ export default function KalenderPage() {
               const dayItems = kontenList.filter(k => localDateStr(k.tanggal_tayang) === dateStr);
               const hasKonten = dayItems.length > 0;
               const STATUS_LABELS: [string, string][] = [
+                ['belum_ada_jam_tayang', 'Belum Ada Jam Tayang'],
+                ['menunggu_plotting', 'Menunggu Plotting'],
                 ['to_do', 'To-Do'],
                 ['on_progress', 'On-Progress'],
                 ['waiting_publish', 'Waiting Publish'],

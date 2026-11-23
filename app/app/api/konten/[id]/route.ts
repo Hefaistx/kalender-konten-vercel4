@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { simNow } from '@/lib/sim-clock';
+import { projectTayang } from '@/lib/sla';
+import { getKontenPics, getTahapRows } from '@/lib/sla-db';
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -7,7 +10,11 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
     const rows = await query(`
       SELECT k.*,
-        mp.nama AS pic_name,
+        (SELECT STRING_AGG(p.nama, ', ' ORDER BY p.nama)
+         FROM konten_pic kpp JOIN master_pic p ON p.id = kpp.pic_id
+         WHERE kpp.konten_id = k.id) AS pic_name,
+        k.tanggal_tayang::text AS tanggal_tayang_str,
+        k.tanggal_produksi::text AS tanggal_produksi_str,
         a.nama  AS akun_nama,
         j.nama  AS jenis_konten_nama,
         tc.nama AS tipe_konten_nama,
@@ -16,7 +23,6 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
          JOIN master_platform plat ON plat.id = kplat.platform_id
          WHERE kplat.konten_id = k.id) AS platform_nama
       FROM konten k
-      LEFT JOIN master_pic mp ON mp.id = k.pic_id
       LEFT JOIN master_akun a ON a.id = k.akun_id
       LEFT JOIN master_jenis_konten j ON j.id = k.jenis_konten_id
       LEFT JOIN master_tipe_konten tc ON tc.id = k.tipe_konten_id
@@ -71,7 +77,30 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       WHERE kls.konten_id = $1 ORDER BY kls.created_at
     `, [id]);
 
-    return NextResponse.json({ ...rows[0], platform_ids, platforms, target_insights: targetInsights, properti, uploads, approvals, link_submissions: linkSubmissions });
+    // Service Level: rencana vs aktual per tahap, estimasi tayang berjalan, dan opsi tingkat revisi
+    const k = rows[0] as { workflow_status: string; jam_tayang: Date | null; current_attempt: number; plotted_at: Date | null; jenis_konten_id: number | null; bobot_id: number | null };
+    const now = await simNow();
+    const tahap = await getTahapRows(Number(id));
+    const pics = await getKontenPics(Number(id));
+    const projection =
+      k.plotted_at && k.jam_tayang
+        ? projectTayang({ now, jamTayang: new Date(k.jam_tayang), status: k.workflow_status, attempt: k.current_attempt, rows: tahap })
+        : null;
+    const tingkatRevisi = k.jenis_konten_id
+      ? await query(
+          `SELECT id, tingkat, durasi_menit FROM master_durasi_revisi WHERE jenis_konten_id = $1 ORDER BY durasi_menit, tingkat`,
+          [k.jenis_konten_id]
+        )
+      : [];
+    const bobot = k.bobot_id
+      ? (await query(`SELECT id, bobot, durasi_menit FROM master_bobot_task WHERE id = $1`, [k.bobot_id]))[0] ?? null
+      : null;
+
+    return NextResponse.json({
+      ...rows[0], platform_ids, platforms, target_insights: targetInsights, properti, uploads, approvals,
+      link_submissions: linkSubmissions,
+      now: now.toISOString(), pics, tahap, projection, tingkat_revisi_options: tingkatRevisi, bobot,
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });
@@ -83,12 +112,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const body = await req.json();
     const {
-      judul, tanggal_tayang, tanggal_produksi,
+      judul, tanggal_tayang,
       akun_id, platform_ids = [], jenis_konten_id, tipe_konten_id,
       target_insight_ids = [],
       catatan, tipe_lokasi, lokasi_kota,
       referensi_konten, materi, properti_ids = [],
-      pic_id,
     } = body;
 
     if (!judul?.trim() || !tanggal_tayang) {
@@ -97,28 +125,22 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!akun_id || platform_ids.length === 0 || !jenis_konten_id || !tipe_lokasi) {
       return NextResponse.json({ error: 'Akun, Platform, Jenis Konten, dan Lokasi wajib dipilih' }, { status: 400 });
     }
-    if (!pic_id) {
-      return NextResponse.json({ error: 'PIC wajib dipilih' }, { status: 400 });
-    }
     if (!Array.isArray(target_insight_ids) || target_insight_ids.length === 0) {
       return NextResponse.json({ error: 'Target Insight wajib dipilih minimal satu' }, { status: 400 });
     }
 
     await query(`
       UPDATE konten SET
-        judul = $1, tanggal_tayang = $2, tanggal_produksi = $3,
-        akun_id = $4,
-        jenis_konten_id = $5, tipe_konten_id = $6,
-        pic_id = $7,
-        catatan = $8, tipe_lokasi = $9, lokasi_kota = $10,
-        referensi_konten = $11, materi = $12
-      WHERE id = $13
+        judul = $1, tanggal_tayang = $2,
+        akun_id = $3,
+        jenis_konten_id = $4, tipe_konten_id = $5,
+        catatan = $6, tipe_lokasi = $7, lokasi_kota = $8,
+        referensi_konten = $9, materi = $10
+      WHERE id = $11
     `, [
       judul, tanggal_tayang,
-      tanggal_produksi || null,
       akun_id || null,
       jenis_konten_id || null, tipe_konten_id || null,
-      pic_id || null,
       catatan || null, tipe_lokasi || null,
       lokasi_kota || null, referensi_konten || null, materi || null, id,
     ]);
@@ -148,7 +170,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 }
 
-const ALLOWED_STATUSES = ['to_do', 'on_progress', 'done', 'cancelled'];
+// Mulai dikerjakan lewat POST /api/konten/[id]/mulai (oleh PIC); to_do dihasilkan oleh plotting.
+const ALLOWED_STATUSES = ['done', 'cancelled'];
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {

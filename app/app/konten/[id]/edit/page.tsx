@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import LokasiPicker, { type LokasiValue } from '../../../components/LokasiPicker';
-import { formatPicLabel } from '@/lib/pic-utils';
 
 type Option = { id: number; nama: string };
 type PicOption = { id: number; nama: string };
@@ -88,7 +87,7 @@ export default function EditKontenPage() {
   const [masters, setMasters] = useState<Record<string, Option[]>>({});
   const [jenisKontenList, setJenisKontenList] = useState<JenisKontenOption[]>([]);
   const [form, setForm] = useState({
-    tanggal_produksi: '', tanggal_tayang: '',
+    tanggal_tayang: '',
     akun_id: '', jenis_konten_id: '', tipe_konten_id: '',
     pic_id: '',
     catatan: '', referensi_konten: '', materi: '',
@@ -112,7 +111,6 @@ export default function EditKontenPage() {
       setMasters(m);
       setJenisKontenList(results[entities.length] as JenisKontenOption[]);
       setForm({
-        tanggal_produksi: konten.tanggal_produksi?.slice(0, 10) ?? '',
         tanggal_tayang: konten.tanggal_tayang?.slice(0, 10) ?? '',
         akun_id: konten.akun_id ? String(konten.akun_id) : '',
         jenis_konten_id: konten.jenis_konten_id ? String(konten.jenis_konten_id) : '',
@@ -133,8 +131,6 @@ export default function EditKontenPage() {
     }).catch(err => console.error('Gagal memuat data:', err));
   }, [id]);
 
-  const selectedJK = jenisKontenList.find(j => String(j.id) === form.jenis_konten_id);
-  const picOptions: PicOption[] = selectedJK?.pics ?? [];
   const platformList = masters['platform'] ?? [];
 
   function set(field: string, val: string) {
@@ -159,7 +155,6 @@ export default function EditKontenPage() {
     if (!form.akun_id) missing.push('Akun');
     if (platformIds.length === 0) missing.push('Platform');
     if (!form.jenis_konten_id) missing.push('Jenis Konten');
-    if (!form.pic_id) missing.push('PIC');
     if (targetInsightIds.length === 0) missing.push('Target Insight');
     if (!lokasi.tipe_lokasi) {
       missing.push('Lokasi');
@@ -216,12 +211,10 @@ export default function EditKontenPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">Informasi Dasar</h2>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Tanggal Produksi">
-              <input type="date" className={inputCls} value={form.tanggal_produksi} onChange={e => set('tanggal_produksi', e.target.value)} />
-            </Field>
             <Field label="Tanggal Tayang" required>
               <input type="date" className={inputCls} value={form.tanggal_tayang} onChange={e => set('tanggal_tayang', e.target.value)} />
             </Field>
+            <p className="text-xs text-slate-400 col-span-2 -mt-2">Jam tayang diset Head Digital Marketing. Tanggal produksi diisi Head Multimedia saat plotting.</p>
           </div>
         </div>
 
@@ -245,22 +238,10 @@ export default function EditKontenPage() {
                 </select>
               </SelectWrapper>
             </Field>
-            <Field label="PIC" required>
-              <SelectWrapper>
-                <select
-                  className={selectCls}
-                  value={form.pic_id}
-                  onChange={e => set('pic_id', e.target.value)}
-                  disabled={!form.jenis_konten_id}
-                >
-                  <option value="">
-                    {form.jenis_konten_id
-                      ? picOptions.length > 0 ? '-- Pilih --' : '— Belum ada PIC —'
-                      : '-- Pilih jenis konten dahulu --'}
-                  </option>
-                  {picOptions.map(p => <option key={p.id} value={p.id}>{formatPicLabel(p.nama)}</option>)}
-                </select>
-              </SelectWrapper>
+            <Field label="PIC">
+              <p className="w-full border border-dashed border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-slate-50 text-slate-500">
+                Diatur Head Multimedia lewat Plotting; tidak diubah dari form ini.
+              </p>
             </Field>
             <Field label="Konten">
               <SelectWrapper>
