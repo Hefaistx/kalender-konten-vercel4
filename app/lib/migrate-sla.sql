@@ -194,3 +194,42 @@ INSERT INTO master_waktu_notifikasi (jenis, menit_sebelum, aktif, updated_by) VA
   ('approval',  5, TRUE, 'Sistem'),
   ('unggah',    5, TRUE, 'Sistem')
 ON CONFLICT (jenis) DO NOTHING;
+
+-- 12. Pause: permintaan jeda produksi (dua tahap approval) dan segmen jeda. Tambahan saja, idempoten.
+ALTER TABLE konten ADD COLUMN IF NOT EXISTS sedang_pause BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS konten_pause (
+  id             SERIAL PRIMARY KEY,
+  konten_id      INT NOT NULL REFERENCES konten(id) ON DELETE CASCADE,
+  attempt        INT NOT NULL DEFAULT 1,
+  tahap          VARCHAR(30) NOT NULL,
+  pic_user_id    INT NOT NULL REFERENCES users(id),
+  alasan         TEXT NOT NULL,
+  status         VARCHAR(30) NOT NULL DEFAULT 'pending_head_multimedia',
+  diajukan_at    TIMESTAMPTZ NOT NULL,
+  sisa_menit     INT,
+  disetujui_at   TIMESTAMPTZ,
+  dilanjutkan_at TIMESTAMPTZ,
+  created_at     TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS konten_pause_konten_idx ON konten_pause (konten_id, status);
+
+CREATE TABLE IF NOT EXISTS konten_pause_tahap (
+  id               SERIAL PRIMARY KEY,
+  pause_id         INT NOT NULL REFERENCES konten_pause(id) ON DELETE CASCADE,
+  role             VARCHAR(30) NOT NULL,
+  keputusan        VARCHAR(10) NOT NULL CHECK (keputusan IN ('approve', 'reject')),
+  alasan           TEXT,
+  approver_user_id INT REFERENCES users(id),
+  diputuskan_at    TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS konten_pause_segmen (
+  id          SERIAL PRIMARY KEY,
+  pause_id    INT NOT NULL REFERENCES konten_pause(id) ON DELETE CASCADE,
+  konten_id   INT NOT NULL REFERENCES konten(id) ON DELETE CASCADE,
+  pic_user_id INT NOT NULL REFERENCES users(id),
+  mulai_at    TIMESTAMPTZ NOT NULL,
+  selesai_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS konten_pause_segmen_konten_idx ON konten_pause_segmen (konten_id);

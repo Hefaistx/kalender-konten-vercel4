@@ -42,6 +42,8 @@ type Konten = {
   tanggal_tayang_str: string; tanggal_produksi_str: string | null;
   jam_tayang: string | null; jam_manager: string | null; plotted_at: string | null; perlu_plot_ulang: boolean;
   current_attempt: number; plotting_warnings: string[] | null; kelebihan_tayang_menit: number | null;
+  sedang_pause: boolean;
+  pauses: { id: number; status: string; alasan: string; sisa_menit: number | null; disetujui_at: string | null }[];
   now: string; pics: { id: number; nama: string }[]; tahap: TahapRow[];
   projection: ProjectionData | null;
   tingkat_revisi_options: { id: number; tingkat: string; durasi_menit: number }[];
@@ -387,6 +389,33 @@ export default function KontenDetailPage() {
     load();
   }
 
+  async function doPause() {
+    const alasan = window.prompt('Alasan Pause (wajib). Permintaan perlu disetujui Head Multimedia lalu Manager BDSM:');
+    if (!alasan?.trim()) return;
+    setMulaiError('');
+    const res = await fetch(`/api/konten/${id}/pause`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId, alasan: alasan.trim() }),
+    });
+    if (!res.ok) { setMulaiError((await res.json()).error ?? 'Gagal mengajukan Pause'); return; }
+    load();
+  }
+
+  async function doResume() {
+    setMulaiError('');
+    const res = await fetch(`/api/konten/${id}/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId }),
+    });
+    const data = await res.json();
+    if (!res.ok) { setMulaiError(data.error ?? 'Gagal Resume'); return; }
+    if (data.warnings?.length) window.alert(`Peringatan:\n${data.warnings.join('\n')}`);
+    window.dispatchEvent(new Event('konten-changed'));
+    load();
+  }
+
   async function doApprove() {
     setApproveLoading(true);
     try {
@@ -480,7 +509,10 @@ export default function KontenDetailPage() {
   const currentStage = STAGE_BY_ROLE[role];
   const isPendingApprovalForRole = !!currentStage && status === currentStage.pending;
   const isOwnerPic = isPicOf(userId, konten.pic_name);
-  const canSubmit = isOwnerPic && canSubmitLink(status);
+  const pauseTerbuka = konten.pauses?.find(p => p.status === 'pending_head_multimedia' || p.status === 'pending_manager_smbd');
+  const pauseAktif = konten.sedang_pause ? [...(konten.pauses ?? [])].reverse().find(p => p.status === 'disetujui') : undefined;
+  const bisaAjukanPause = isOwnerPic && !konten.sedang_pause && !pauseTerbuka && !!konten.plotted_at && (status === 'on_progress' || status.startsWith('rejected_'));
+  const canSubmit = isOwnerPic && canSubmitLink(status) && !konten.sedang_pause;
   const lastRejectApproval = [...konten.approvals].reverse().find(a => a.action === 'reject');
 
   const PENDING_TAHAP_BY_STATUS: Record<string, number> = {
@@ -593,6 +625,22 @@ export default function KontenDetailPage() {
                 {mulaiLoading ? 'Memulai...' : 'Mulai Kerjakan'}
               </button>
             )}
+            {bisaAjukanPause && (
+              <button
+                onClick={doPause}
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors cursor-pointer"
+              >
+                Ajukan Pause
+              </button>
+            )}
+            {isOwnerPic && konten.sedang_pause && (
+              <button
+                onClick={doResume}
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
+              >
+                Resume
+              </button>
+            )}
             {canEditKonten(status) && (
               <button
                 onClick={() => router.push(`/konten/${id}/edit`)}
@@ -618,6 +666,16 @@ export default function KontenDetailPage() {
       </div>
 
       {mulaiError && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{mulaiError}</p>}
+      {pauseAktif && (
+        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          Konten dijeda (Pause) sejak {pauseAktif.disetujui_at ? fmtJam(pauseAktif.disetujui_at) : '-'}. Waktu produksi dibekukan, sisa {fmtDurasi(pauseAktif.sisa_menit ?? 0)}. Alasan: {pauseAktif.alasan}
+        </p>
+      )}
+      {pauseTerbuka && (
+        <p className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+          Permintaan Pause menunggu {pauseTerbuka.status === 'pending_head_multimedia' ? 'Head Multimedia' : 'Manager BDSM'}. Alasan: {pauseTerbuka.alasan}
+        </p>
+      )}
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
