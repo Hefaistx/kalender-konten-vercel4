@@ -7,6 +7,7 @@ import { formatPicLabel, formatKontenKode, APPROVAL_ROLES, STAGE_BY_ROLE, USER_R
 import { fmtJam, fmtDurasi, diffMinutes, wibDateStr } from '@/lib/sla';
 import { StatusTayangChip, type Tayang, type TahapTerlambat } from '../components/StatusTayang';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
+import { RequestTypeBadge, RequestDetails } from './request-types';
 
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -173,7 +174,8 @@ export default function ApprovalPage() {
   const [allJenisKonten, setAllJenisKonten] = useState<string[]>([]);
   const [allAkun, setAllAkun] = useState<string[]>([]);
   const [approvalTab, setApprovalTab] = useState<'tugas-saya' | 'semua-proses'>('tugas-saya');
-  const [nowIso, setNowIso] = useState('');
+  const [clock, setClock] = useState<{ now: string; frozen: boolean } | null>(null);
+  const nowIso = clock?.now ?? '';
   const [tayangMap, setTayangMap] = useState<Record<number, { status_tayang: Tayang; tahap_over: TahapTerlambat[] }>>({});
 
   function loadData(uid: string) {
@@ -186,7 +188,7 @@ export default function ApprovalPage() {
         if (m) setTayangMap(Object.fromEntries(m.konten.map(x => [x.id, { status_tayang: x.status_tayang, tahap_over: x.tahap_over }])));
       })
       .catch(() => {});
-    fetch('/api/sim-clock', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(c => { if (c) setNowIso(c.now); });
+    fetch('/api/sim-clock', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(c => { if (c) setClock({ now: c.now, frozen: !!c.frozen }); });
   }
 
   useEffect(() => {
@@ -202,6 +204,11 @@ export default function ApprovalPage() {
     return () => window.removeEventListener('user-changed', handler);
   }, []);
 
+
+  useEffect(() => {
+    const t = setInterval(() => setClock(c => (c && !c.frozen ? { ...c, now: new Date(new Date(c.now).getTime() + 30000).toISOString() } : c)), 30000);
+    return () => clearInterval(t);
+  }, []);
 
   useClockRefresh(() => loadData(localStorage.getItem('active_user_id') ?? ''));
 
@@ -413,8 +420,9 @@ export default function ApprovalPage() {
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-left">
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider w-10">No.</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Jenis Permintaan</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Kode</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Tanggal Tayang</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Jam Tayang</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Akun</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Platform</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Konten</th>
@@ -425,6 +433,7 @@ export default function ApprovalPage() {
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Batas Approval</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Sisa Waktu</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Status Tayang</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Detail Permintaan</th>
                 {approvalTab === 'semua-proses' && (
                   <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
                 )}
@@ -435,6 +444,7 @@ export default function ApprovalPage() {
               {pagedTasks.map((k, idx) => (
                 <tr key={k.id} className="hover:bg-slate-50 transition-colors">
                   <td className="px-4 py-3.5 text-slate-400 text-xs">{(safePage - 1) * pageSize + idx + 1}</td>
+                  <td className="px-4 py-3.5"><RequestTypeBadge type="approval_konten" /></td>
                   <td className="px-4 py-3.5 text-slate-400 text-xs font-mono whitespace-nowrap">
                     {formatKontenKode(k)}
                     {(k.current_attempt ?? 1) > 1 && (
@@ -475,6 +485,7 @@ export default function ApprovalPage() {
                   <td className="px-4 py-3.5">
                     {tayangMap[k.id] ? <StatusTayangChip chip={tayangMap[k.id].status_tayang} /> : <span className="text-slate-400">-</span>}
                   </td>
+                  <td className="px-4 py-3.5 text-slate-600"><RequestDetails type="approval_konten" item={k} /></td>
                   {approvalTab === 'semua-proses' && (
                     <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
                   )}
