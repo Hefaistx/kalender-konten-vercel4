@@ -19,8 +19,8 @@ import {
   statusTayangKonten,
 } from '@/lib/sla';
 import { TahapDb, getPicOptions, getTahapRows } from '@/lib/sla-db';
-import { notifikasiPause } from '@/lib/pause';
-import { getPauseRows } from '@/lib/pause-db';
+import { notifikasiPause, pausePerPic } from '@/lib/pause';
+import { getPauseRows, getSegmenPause } from '@/lib/pause-db';
 
 type KontenLoaded = {
   id: number;
@@ -147,6 +147,8 @@ export type PersonSummary = {
   terlambat: TerlambatItem[];
   revisi_minor: number;
   revisi_major: number;
+  jumlah_pause: number;
+  menit_pause: number;
 };
 
 export type ApproverSummary = {
@@ -247,6 +249,8 @@ export async function buildMonitoring(now: Date, periode: PeriodeFilter = {}) {
 
   const users = await query<{ id: number; name: string; role: string }>(`SELECT id, name, role FROM users ORDER BY id`);
   const userById = new Map(users.map(u => [u.id, u]));
+  const segmenPause = await getSegmenPause();
+  const kontenIdsPeriode = new Set(all.map(k => k.id));
 
   const kontenRows: KontenMonitoring[] = all.map(k => {
     const proj = projectionOf(k, now);
@@ -276,6 +280,8 @@ export async function buildMonitoring(now: Date, periode: PeriodeFilter = {}) {
     const mine = all.filter(k => k.pics.includes(nama));
     const prodRows = mine.flatMap(k => k.tahap.filter(t => t.tahap === 'produksi' && t.selesai_at));
     const revisiRows = mine.flatMap(k => k.tahap.filter(t => t.tahap === 'revisi' && t.selesai_at));
+    const picUser = users.find(u => u.name === nama);
+    const pause = picUser ? pausePerPic(segmenPause, picUser.id, kontenIdsPeriode, now) : { jumlah: 0, menit: 0 };
     return {
       nama,
       peran: 'Staff Multimedia',
@@ -289,6 +295,8 @@ export async function buildMonitoring(now: Date, periode: PeriodeFilter = {}) {
       terlambat: [...prodRows, ...revisiRows].filter(t => t.hasil === 'over').map(itemOf),
       revisi_minor: mine.reduce((n, k) => n + k.tahap.filter(isRevisi('minor')).length, 0),
       revisi_major: mine.reduce((n, k) => n + k.tahap.filter(isRevisi('major')).length, 0),
+      jumlah_pause: pause.jumlah,
+      menit_pause: pause.menit,
     };
   });
 
@@ -413,6 +421,9 @@ export async function buildMonitoringDetail(now: Date, jenis: DetailJenis, nama:
   rows.sort((a, b) => a.tanggal_tayang.localeCompare(b.tanggal_tayang) || a.konten_id - b.konten_id || (a.diterima?.getTime() ?? 0) - (b.diterima?.getTime() ?? 0));
 
   const selesai = rows.filter(r => r.selesai);
+  const pause = jenis === 'produksi' && user
+    ? pausePerPic(await getSegmenPause(), user.id, new Set(all.map(k => k.id)), now)
+    : { jumlah: 0, menit: 0 };
   return {
     jenis, nama, now: now.toISOString(), bulan: periode.bulan ?? null, tahun: periode.tahun ?? null,
     ringkasan: {
@@ -422,6 +433,8 @@ export async function buildMonitoringDetail(now: Date, jenis: DetailJenis, nama:
       ditolak: selesai.filter(r => r.keputusan === 'reject').length,
       lebih_awal: selesai.filter(r => r.lebih_awal).length,
       menunggu: rows.length - selesai.length,
+      jumlah_pause: pause.jumlah,
+      menit_pause: pause.menit,
     },
     rows,
   };

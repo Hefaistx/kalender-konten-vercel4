@@ -8,6 +8,7 @@ import {
   pauseBelumDilanjutkan,
   peringatanResumeBentrok,
   produksiStatusSlaDenganPause,
+  pausePerPic,
   ringkasPause,
   sisaProduksiSaatDisetujui,
   statusPermintaanPause,
@@ -140,5 +141,30 @@ describe('Pause: ringkasan jumlah dan menit per konten/PIC', () => {
   it('segmen yang masih berjalan dihitung dengan waktu sekarang', () => {
     const r = ringkasPause([{ kontenId: 1, picUserId: 5, mulai: at('10:00'), selesai: null }], at('10:30'));
     expect(r.perKonten[1]).toEqual({ jumlah: 1, menit: 30 });
+  });
+});
+
+describe('Monitoring: pausePerPic', () => {
+  it('PIC tanpa Pause -> 0 dan 0', () => {
+    expect(pausePerPic([], 5)).toEqual({ jumlah: 0, menit: 0 });
+  });
+  it('Pause ditolak/dibatalkan tidak punya segmen, jadi tidak dihitung; segmen PIC lain diabaikan', () => {
+    const segmen = [
+      { kontenId: 1, picUserId: 5, mulai: at('10:20'), selesai: at('13:40') },
+      { kontenId: 2, picUserId: 6, mulai: at('09:00'), selesai: at('10:00') },
+    ];
+    expect(pausePerPic(segmen, 5)).toEqual({ jumlah: 1, menit: 200 });
+  });
+  it('beberapa segmen dijumlahkan, dan bisa dibatasi ke konten periode', () => {
+    const segmen = [
+      { kontenId: 1, picUserId: 5, mulai: at('10:00'), selesai: at('11:00') },
+      { kontenId: 1, picUserId: 5, mulai: at('14:00'), selesai: at('14:30') },
+      { kontenId: 9, picUserId: 5, mulai: at('09:00'), selesai: at('09:10') },
+    ];
+    expect(pausePerPic(segmen, 5)).toEqual({ jumlah: 3, menit: 100 });
+    expect(pausePerPic(segmen, 5, new Set([1]))).toEqual({ jumlah: 2, menit: 90 });
+  });
+  it('segmen berjalan dihitung sampai sekarang', () => {
+    expect(pausePerPic([{ kontenId: 1, picUserId: 5, mulai: at('10:00'), selesai: null }], 5, undefined, at('10:30'))).toEqual({ jumlah: 1, menit: 30 });
   });
 });

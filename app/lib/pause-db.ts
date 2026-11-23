@@ -165,18 +165,21 @@ export async function batalkanPauseTerbuka(kontenId: number): Promise<void> {
 }
 
 /** Data untuk Monitoring (kolom dibangun di tiket lain): jumlah Pause dan menit jeda per konten dan per PIC. */
-export async function getRingkasanPause(now: Date, kontenId?: number) {
+export async function getSegmenPause(kontenId?: number): Promise<SegmenCatat[]> {
   const rows = await query<Record<string, unknown>>(
     `SELECT konten_id, pic_user_id, mulai_at, selesai_at FROM konten_pause_segmen ${kontenId ? 'WHERE konten_id = $1' : ''}`,
     kontenId ? [kontenId] : []
   );
-  const segmen: SegmenCatat[] = rows.map(r => ({
+  return rows.map(r => ({
     kontenId: r.konten_id as number,
     picUserId: r.pic_user_id as number,
     mulai: new Date(r.mulai_at as string),
     selesai: toDate(r.selesai_at),
   }));
-  return ringkasPause(segmen, now);
+}
+
+export async function getRingkasanPause(now: Date, kontenId?: number) {
+  return ringkasPause(await getSegmenPause(kontenId), now);
 }
 
 export { PAUSE_TAHAP_ROLE };
