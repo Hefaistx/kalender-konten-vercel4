@@ -123,7 +123,7 @@ export default function JamTayangPage() {
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">Tanggal tayang</label>
-              <input type="date" className={inputCls} value={tanggal} onChange={e => setTanggal(e.target.value)} />
+              <input type="date" className={inputCls} min={wibDateStr(new Date(new Date(konten.now).getTime() + 86400000))} value={tanggal} onChange={e => setTanggal(e.target.value)} />
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">Jam tayang (WIB)</label>
@@ -135,7 +135,7 @@ export default function JamTayangPage() {
               Tanggal tayang akan diubah dari <strong>{konten.tanggal_tayang_str}</strong> (rencana saat input konten) menjadi <strong>{tanggal}</strong>.
             </p>
           )}
-          <p className="text-xs text-slate-400">Tanggal dan jam yang sudah terlewat tidak bisa diinput.</p>
+          <p className="text-xs text-slate-400">Tanggal tayang minimal besok, dan jaraknya ke jam tayang konten lain minimal satu Waktu Unggah.</p>
           {error && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
           <div className="flex gap-2 justify-end">
             <button onClick={() => router.push('/konten')} className="px-4 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-600 hover:bg-slate-50 cursor-pointer transition-colors">Batal</button>

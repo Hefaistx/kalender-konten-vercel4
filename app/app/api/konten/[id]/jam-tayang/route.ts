@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
-import { addMinutes, computePlan, fmtWib, toWib, wibDateStr, wibHHmm } from '@/lib/sla';
-import { findCollisions, getKonten, getKontenPics, getTahapRows, getUser } from '@/lib/sla-db';
+import { addMinutes, cekJamTayangBesok, cekJarakJamTayang, computePlan, toWib, wibDateStr, wibHHmm } from '@/lib/sla';
+import { findCollisions, getJamTayangLain, getKonten, getKontenPics, getTahapRows, getUser, getWaktuTahapan } from '@/lib/sla-db';
 
 // Selama produksi belum dimulai, jam tayang boleh diset atau diubah.
 const BISA_DISET = ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'];
@@ -30,12 +30,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const now = await simNow();
     const jamTayang = toWib(tanggal, jam);
-    if (jamTayang <= now) {
-      return NextResponse.json(
-        { error: `Tanggal dan jam yang sudah terlewat tidak bisa diinput (sekarang ${fmtWib(now)}).` },
-        { status: 400 }
-      );
-    }
+    const salah =
+      cekJamTayangBesok(jamTayang, now) ??
+      cekJarakJamTayang({
+        jamTayang,
+        waktuUnggah: (await getWaktuTahapan()).unggah,
+        lainnya: await getJamTayangLain(konten.id),
+      });
+    if (salah) return NextResponse.json({ error: salah }, { status: 400 });
 
     await query(`UPDATE konten SET jam_tayang = $1, tanggal_tayang = $2 WHERE id = $3`, [jamTayang.toISOString(), tanggal, konten.id]);
 

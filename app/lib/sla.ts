@@ -377,3 +377,45 @@ export function projectTayang(a: {
   const kelebihan = overMinutes(selesaiUnggah, jamTayang);
   return { stages, selesaiUnggah, kelebihanMenit: kelebihan, melewatiJamTayang: kelebihan > 0 };
 }
+
+// ---------- Aturan Jam Tayang ----------
+
+/** Tanggal 'YYYY-MM-DD' paling awal yang boleh dipakai: besok menurut tanggal WIB pada `now`. */
+export function tanggalTayangMinimal(now: Date): string {
+  return wibDateStr(addMinutes(now, 24 * 60));
+}
+
+/** Tanggal Tayang harus besok atau lebih. Mengembalikan pesan, atau null bila valid. */
+export function cekTanggalTayang(tanggal: string, now: Date): string | null {
+  const min = tanggalTayangMinimal(now);
+  if (tanggal < min) return `Tanggal tayang minimal besok (${min}). Hari ini dan tanggal yang sudah lewat tidak bisa dipilih.`;
+  return null;
+}
+
+/** Tanggal Jam Tayang harus besok atau lebih, berapa pun jamnya. */
+export function cekJamTayangBesok(jamTayang: Date, now: Date): string | null {
+  return cekTanggalTayang(wibDateStr(jamTayang), now);
+}
+
+export type JamTayangLain = {
+  id: number;
+  label: string;
+  jamTayang: Date | string | null;
+  status: string;
+  kategori?: string | null; // belum ada di data; bila nanti ada, 'non_sosmed' diabaikan
+};
+
+/**
+ * Jam Tayang tidak boleh lebih dekat dari satu Waktu Unggah ke Jam Tayang konten Sosmed aktif lain
+ * (menit yang sama ikut ditolak; tepat satu Waktu Unggah diizinkan). Konten cancelled dan Non-Sosmed diabaikan.
+ */
+export function cekJarakJamTayang(a: { jamTayang: Date; waktuUnggah: number; lainnya: JamTayangLain[] }): string | null {
+  for (const k of a.lainnya) {
+    if (!k.jamTayang || k.status === 'cancelled' || k.kategori === 'non_sosmed') continue;
+    const jarak = Math.abs(diffMinutes(a.jamTayang, new Date(k.jamTayang)));
+    if (jarak < a.waktuUnggah) {
+      return `Jam tayang bentrok dengan konten ${k.label} (${fmtWib(k.jamTayang)}). Jarak antar jam tayang minimal ${a.waktuUnggah} menit (Waktu Unggah).`;
+    }
+  }
+  return null;
+}

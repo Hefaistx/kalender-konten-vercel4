@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { simNow } from '@/lib/sim-clock';
+import { cekTanggalTayang } from '@/lib/sla';
 
 export async function GET() {
   try {
@@ -67,6 +69,8 @@ export async function POST(req: NextRequest) {
     if (!judul?.trim() || !tanggal_tayang) {
       return NextResponse.json({ error: 'Judul dan tanggal tayang wajib diisi' }, { status: 400 });
     }
+    const salahTanggal = cekTanggalTayang(String(tanggal_tayang).slice(0, 10), await simNow());
+    if (salahTanggal) return NextResponse.json({ error: salahTanggal }, { status: 400 });
     if (!akun_id || !Array.isArray(platform_ids) || platform_ids.length === 0 || !jenis_konten_id || !tipe_lokasi) {
       return NextResponse.json({ error: 'Akun, Platform, Jenis Konten, dan Lokasi wajib dipilih' }, { status: 400 });
     }

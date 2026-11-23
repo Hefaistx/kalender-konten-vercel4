@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
-import { projectTayang } from '@/lib/sla';
+import { cekTanggalTayang, projectTayang } from '@/lib/sla';
 import { getKontenPics, getTahapRows } from '@/lib/sla-db';
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -127,6 +127,14 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     }
     if (!Array.isArray(target_insight_ids) || target_insight_ids.length === 0) {
       return NextResponse.json({ error: 'Target Insight wajib dipilih minimal satu' }, { status: 400 });
+    }
+
+    // Tanggal Tayang ikut Jam Tayang; hanya divalidasi bila tanggalnya diubah
+    const lama = await query<{ tgl: string }>(`SELECT tanggal_tayang::text AS tgl FROM konten WHERE id = $1`, [id]);
+    const tanggalBaru = String(tanggal_tayang).slice(0, 10);
+    if (lama[0] && lama[0].tgl !== tanggalBaru) {
+      const salahTanggal = cekTanggalTayang(tanggalBaru, await simNow());
+      if (salahTanggal) return NextResponse.json({ error: salahTanggal }, { status: 400 });
     }
 
     await query(`

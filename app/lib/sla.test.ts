@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   addMinutes,
   approvalBatas,
+  cekJamTayangBesok,
+  cekJarakJamTayang,
+  cekTanggalTayang,
+  type JamTayangLain,
   computePlan,
   projectTayang,
   statusSla,
@@ -184,5 +188,60 @@ describe('proyeksi tayang', () => {
     const telat = projectTayang({ now: at('15:01'), jamTayang: at('15:00'), status: 'waiting_publish', attempt: 1, rows: [up] })!;
     expect(telat.kelebihanMenit).toBe(1);
     expect(telat.melewatiJamTayang).toBe(true);
+  });
+});
+
+describe('aturan Jam Tayang', () => {
+  const now = toWib('2026-12-01', '16:30');
+
+  it('tanggal hari ini ditolak, besok diterima', () => {
+    expect(cekTanggalTayang('2026-12-01', now)).toMatch(/minimal besok/i);
+    expect(cekTanggalTayang('2026-11-30', now)).toMatch(/minimal besok/i);
+    expect(cekTanggalTayang('2026-12-02', now)).toBeNull();
+  });
+
+  it('jam tayang hari ini ditolak pada jam berapa pun, besok 00:00 diterima', () => {
+    expect(cekJamTayangBesok(toWib('2026-12-01', '23:59'), now)).toMatch(/minimal besok/i);
+    expect(cekJamTayangBesok(toWib('2026-12-01', '17:00'), now)).toMatch(/minimal besok/i);
+    expect(cekJamTayangBesok(toWib('2026-12-02', '00:00'), now)).toBeNull();
+  });
+
+  it('besok dihitung menurut tanggal WIB, bukan UTC', () => {
+    const malam = toWib('2026-12-01', '23:30');
+    expect(cekTanggalTayang('2026-12-02', malam)).toBeNull();
+    expect(cekTanggalTayang('2026-12-01', malam)).not.toBeNull();
+  });
+
+  describe('jarak antar Jam Tayang', () => {
+    const lain = [{ id: 7, label: 'VR-1207', jamTayang: toWib('2026-12-05', '14:00'), status: 'to_do' }];
+    const cek = (hhmm: string, unggah = 15, daftar: JamTayangLain[] = lain) =>
+      cekJarakJamTayang({ jamTayang: toWib('2026-12-05', hhmm), waktuUnggah: unggah, lainnya: daftar });
+
+    it('tepat satu Waktu Unggah diizinkan', () => {
+      expect(cek('13:45')).toBeNull();
+      expect(cek('14:15')).toBeNull();
+    });
+    it('satu menit lebih dekat ditolak dan menyebut konten', () => {
+      expect(cek('13:46')).toContain('VR-1207');
+      expect(cek('14:14')).toContain('VR-1207');
+    });
+    it('menit yang sama ditolak', () => {
+      expect(cek('14:00')).toContain('VR-1207');
+    });
+    it('mengubah Waktu Unggah di master mengubah jarak', () => {
+      expect(cek('13:40', 15)).toBeNull();
+      expect(cek('13:40', 30)).toContain('VR-1207');
+      expect(cek('13:30', 30)).toBeNull();
+    });
+    it('konten cancelled diabaikan', () => {
+      expect(cek('14:00', 15, [{ ...lain[0], status: 'cancelled' }])).toBeNull();
+    });
+    it('konten Non-Sosmed diabaikan bila kategorinya ada', () => {
+      expect(cek('14:00', 15, [{ ...lain[0], kategori: 'non_sosmed' }])).toBeNull();
+      expect(cek('14:00', 15, [{ ...lain[0], kategori: 'sosmed' }])).toContain('VR-1207');
+    });
+    it('konten tanpa jam tayang diabaikan', () => {
+      expect(cek('14:00', 15, [{ ...lain[0], jamTayang: null }])).toBeNull();
+    });
   });
 });

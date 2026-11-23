@@ -1,5 +1,7 @@
 import { query } from '@/lib/db';
+import { formatKontenKode } from '@/lib/pic-utils';
 import {
+  JamTayangLain,
   APPROVAL_TAHAP,
   Durasi,
   PlanTahap,
@@ -95,6 +97,22 @@ export async function getWaktuTahapan(): Promise<WaktuTahapan> {
     manager_smbd: m.manager_smbd ?? 15,
     unggah: m.unggah ?? 15,
   };
+}
+
+/** Konten lain yang punya Jam Tayang, untuk pengecekan jarak antar Jam Tayang. */
+export async function getJamTayangLain(exceptId: number): Promise<JamTayangLain[]> {
+  const rows = await query<{ id: number; jam_tayang: Date; workflow_status: string; judul: string; materi: string | null; jenis: string | null; tgl: string }>(
+    `SELECT k.id, k.jam_tayang, k.workflow_status, k.judul, k.materi, j.nama AS jenis, k.tanggal_tayang::text AS tgl
+     FROM konten k LEFT JOIN master_jenis_konten j ON j.id = k.jenis_konten_id
+     WHERE k.jam_tayang IS NOT NULL AND k.id <> $1`,
+    [exceptId]
+  );
+  return rows.map(r => ({
+    id: r.id,
+    label: `${formatKontenKode({ id: r.id, jenis_konten_nama: r.jenis, tanggal_tayang: r.tgl })} "${r.materi || r.judul}"`,
+    jamTayang: r.jam_tayang,
+    status: r.workflow_status,
+  }));
 }
 
 export function buildDurasi(produksi: number, w: WaktuTahapan): Durasi {
