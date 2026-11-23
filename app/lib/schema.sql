@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS konten_reschedule CASCADE;
 DROP TABLE IF EXISTS konten_pause_segmen CASCADE;
 DROP TABLE IF EXISTS konten_pause_tahap CASCADE;
 DROP TABLE IF EXISTS konten_pause CASCADE;
@@ -281,3 +282,23 @@ CREATE TABLE konten_pause_segmen (
   selesai_at  TIMESTAMPTZ
 );
 CREATE INDEX konten_pause_segmen_konten_idx ON konten_pause_segmen (konten_id);
+
+-- 13. Reschedule: permintaan pertukaran Jam Tayang dua konten (satu tahap, Manager BDSM). Tambahan saja, idempoten.
+CREATE TABLE konten_reschedule (
+  id                SERIAL PRIMARY KEY,
+  konten_a_id       INT NOT NULL REFERENCES konten(id) ON DELETE CASCADE,
+  konten_b_id       INT NOT NULL REFERENCES konten(id) ON DELETE CASCADE,
+  requester_user_id INT NOT NULL REFERENCES users(id),
+  requester_role    VARCHAR(30) NOT NULL,
+  alasan            TEXT NOT NULL,
+  status            VARCHAR(20) NOT NULL DEFAULT 'menunggu' CHECK (status IN ('menunggu', 'disetujui', 'ditolak')),
+  jam_a_lama        TIMESTAMPTZ NOT NULL,
+  jam_b_lama        TIMESTAMPTZ NOT NULL,
+  diajukan_at       TIMESTAMPTZ NOT NULL,
+  approver_user_id  INT REFERENCES users(id),
+  alasan_keputusan  TEXT,
+  diputuskan_at     TIMESTAMPTZ,
+  hasil             JSONB,
+  created_at        TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX konten_reschedule_status_idx ON konten_reschedule (status);

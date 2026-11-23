@@ -21,6 +21,8 @@ import {
 import { TahapDb, getPicOptions, getTahapRows } from '@/lib/sla-db';
 import { notifikasiPause } from '@/lib/pause';
 import { getPauseRows } from '@/lib/pause-db';
+import { notifikasiReschedule } from '@/lib/reschedule';
+import { getRescheduleRows } from '@/lib/reschedule-db';
 
 type KontenLoaded = {
   id: number;
@@ -552,6 +554,21 @@ export async function buildNotifications(userId: number, now: Date, config?: Not
       id: p.id, konten_id: p.konten_id, judul: all.find(k => k.id === p.konten_id)?.judul ?? '', status: p.status, alasan: p.alasan,
       picUserId: p.pic_user_id, picNama: p.pic_nama, diajukanAt: p.diajukan_at, disetujuiAt: p.disetujui_at,
       keputusan: p.keputusan.map(x => ({ role: x.role, keputusan: x.keputusan, alasan: x.alasan, approverNama: x.approver_nama, diputuskanAt: x.diputuskan_at })),
+    })),
+  }));
+
+  // Reschedule: Head lain dan Manager BDSM saat pending, hasil untuk pengaju
+  const reschedRows = await getRescheduleRows(`r.status IN ('menunggu', 'disetujui', 'ditolak')`).catch(err => {
+    if (/konten_reschedule.*does not exist/i.test(err instanceof Error ? err.message : String(err))) return [];
+    throw err;
+  });
+  const judulOf = (id: number) => all.find(k => k.id === id)?.judul ?? '';
+  out.push(...notifikasiReschedule({
+    userId, role, now,
+    items: reschedRows.map(r => ({
+      id: r.id, kontenAId: r.konten_a_id, kontenBId: r.konten_b_id, judulA: judulOf(r.konten_a_id), judulB: judulOf(r.konten_b_id),
+      status: r.status, alasan: r.alasan, requesterUserId: r.requester_user_id, requesterRole: r.requester_role,
+      requesterNama: r.requester_nama, diputuskanAt: r.diputuskan_at, approverNama: r.approver_nama, alasanKeputusan: r.alasan_keputusan,
     })),
   }));
 

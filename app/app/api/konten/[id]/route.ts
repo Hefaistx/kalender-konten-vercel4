@@ -4,6 +4,7 @@ import { simNow } from '@/lib/sim-clock';
 import { cekTanggalNonSosmed, cekTanggalTayang, isNonSosmed, projectTayang } from '@/lib/sla';
 import { getKonten, getKontenPics, getPicOptions, getTahapRows } from '@/lib/sla-db';
 import { getPauseOfKonten } from '@/lib/pause-db';
+import { getRescheduleTerbuka } from '@/lib/reschedule-db';
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -101,6 +102,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       ...rows[0], platform_ids, platforms, target_insights: targetInsights, properti, uploads, approvals,
       link_submissions: linkSubmissions,
       pauses: await getPauseOfKonten(Number(id)),
+      reschedule_terbuka: await getRescheduleTerbuka(Number(id)).catch(() => undefined) ?? null,
       now: now.toISOString(), pics, tahap, projection, tingkat_revisi_options: tingkatRevisi, bobot,
     });
   } catch (err) {

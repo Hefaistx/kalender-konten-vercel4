@@ -1,5 +1,6 @@
 'use client';
 
+import RescheduleForm from './reschedule-form';
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
@@ -44,6 +45,7 @@ type Konten = {
   jam_tayang: string | null; jam_manager: string | null; plotted_at: string | null; perlu_plot_ulang: boolean;
   current_attempt: number; plotting_warnings: string[] | null; kelebihan_tayang_menit: number | null;
   sedang_pause: boolean;
+  reschedule_terbuka: { id: number; alasan: string; requester_nama: string | null } | null;
   pauses: { id: number; status: string; alasan: string; sisa_menit: number | null; disetujui_at: string | null }[];
   now: string; pics: { id: number; nama: string }[]; tahap: TahapRow[];
   projection: ProjectionData | null;
@@ -331,6 +333,7 @@ export default function KontenDetailPage() {
   const [rejectFoto, setRejectFoto] = useState('');
   const [rejectLoading, setRejectLoading] = useState(false);
   const [rejectTingkat, setRejectTingkat] = useState('');
+  const [reschedOpen, setReschedOpen] = useState(false);
   const [mulaiLoading, setMulaiLoading] = useState(false);
   const [mulaiError, setMulaiError] = useState('');
   const [rejectError, setRejectError] = useState('');
@@ -517,6 +520,8 @@ export default function KontenDetailPage() {
   const pauseTerbuka = konten.pauses?.find(p => p.status === 'pending_head_multimedia' || p.status === 'pending_manager_smbd');
   const pauseAktif = konten.sedang_pause ? [...(konten.pauses ?? [])].reverse().find(p => p.status === 'disetujui') : undefined;
   const bisaAjukanPause = isOwnerPic && !konten.sedang_pause && !pauseTerbuka && !!konten.plotted_at && (status === 'on_progress' || status.startsWith('rejected_'));
+  const reschedKunci = !!konten.reschedule_terbuka;
+  const bisaAjukanReschedule = !nonSosmed && (role === 'head_multimedia' || role === 'head_dm') && !reschedKunci && !!konten.jam_tayang && ['menunggu_plotting', 'to_do'].includes(status);
   const canSubmit = isOwnerPic && canSubmitLink(status) && !konten.sedang_pause;
   const lastRejectApproval = [...konten.approvals].reverse().find(a => a.action === 'reject');
 
@@ -605,7 +610,7 @@ export default function KontenDetailPage() {
             </p>
           </div>
           <div className="flex gap-2 shrink-0 flex-wrap justify-end">
-            {!nonSosmed && role === 'head_dm' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(status) && (
+            {!nonSosmed && !reschedKunci && role === 'head_dm' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(status) && (
               <button
                 onClick={() => router.push(`/konten/${id}/jam-tayang`)}
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 transition-colors cursor-pointer"
@@ -613,7 +618,7 @@ export default function KontenDetailPage() {
                 {konten.jam_tayang ? 'Ubah Jam Tayang' : 'Set Jam Tayang'}
               </button>
             )}
-            {!nonSosmed && role === 'head_multimedia' && ['menunggu_plotting', 'to_do'].includes(status) && (
+            {!nonSosmed && !reschedKunci && role === 'head_multimedia' && ['menunggu_plotting', 'to_do'].includes(status) && (
               <button
                 onClick={() => router.push(`/konten/${id}/plotting`)}
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors cursor-pointer"
@@ -621,13 +626,21 @@ export default function KontenDetailPage() {
                 {status === 'to_do' ? 'Ubah Plotting' : 'Plotting Staff'}
               </button>
             )}
-            {status === 'to_do' && isOwnerPic && (
+            {status === 'to_do' && isOwnerPic && !reschedKunci && (
               <button
                 onClick={doMulai}
                 disabled={mulaiLoading}
                 className="px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
               >
                 {mulaiLoading ? 'Memulai...' : 'Mulai Kerjakan'}
+              </button>
+            )}
+            {bisaAjukanReschedule && (
+              <button
+                onClick={() => setReschedOpen(true)}
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 transition-colors cursor-pointer"
+              >
+                Ajukan Reschedule
               </button>
             )}
             {bisaAjukanPause && (
@@ -671,6 +684,12 @@ export default function KontenDetailPage() {
       </div>
 
       {mulaiError && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{mulaiError}</p>}
+      {reschedKunci && (
+        <p className="text-sm text-violet-800 bg-violet-50 border border-violet-200 rounded-lg px-3 py-2">
+          Reschedule menunggu keputusan Manager BDSM (diajukan {konten.reschedule_terbuka!.requester_nama ?? '-'}). Alasan: {konten.reschedule_terbuka!.alasan}. Selama menunggu, Mulai serta perubahan Jam Tayang dan plotting dikunci.
+        </p>
+      )}
+      {reschedOpen && <RescheduleForm kontenId={Number(id)} userId={userId} onCancel={() => setReschedOpen(false)} onDone={() => { setReschedOpen(false); load(); }} />}
       {pauseAktif && (
         <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
           Konten dijeda (Pause) sejak {pauseAktif.disetujui_at ? fmtJam(pauseAktif.disetujui_at) : '-'}. Waktu produksi dibekukan, sisa {fmtDurasi(pauseAktif.sisa_menit ?? 0)}. Alasan: {pauseAktif.alasan}

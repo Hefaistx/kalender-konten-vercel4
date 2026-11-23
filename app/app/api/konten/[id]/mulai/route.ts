@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
 import { getKonten, getUser, isPicOfKonten } from '@/lib/sla-db';
+import { alasanTerkunciReschedule } from '@/lib/reschedule';
+import { kontenTerkunciReschedule } from '@/lib/reschedule-db';
 
 // PIC menekan "Mulai": to_do -> on_progress. Waktu mulai aktual dicatat (boleh lebih awal/lambat dari rencana).
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -19,6 +21,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await isPicOfKonten(konten.id, user.name))) {
       return NextResponse.json({ error: 'Hanya PIC konten ini yang bisa menekan Mulai' }, { status: 403 });
     }
+    const terkunci = alasanTerkunciReschedule(await kontenTerkunciReschedule(konten.id), 'Mulai');
+    if (terkunci) return NextResponse.json({ error: terkunci }, { status: 400 });
 
     const now = await simNow();
     await query(`UPDATE konten SET workflow_status = 'on_progress', mulai_at = $1 WHERE id = $2`, [now.toISOString(), konten.id]);

@@ -3,6 +3,8 @@ import { query } from '@/lib/db';
 import { simNow } from '@/lib/sim-clock';
 import { buildPlotting } from '@/lib/plotting';
 import { getKonten, getKontenPics, getPicOptions, getUser, getWaktuTahapan, replacePlan } from '@/lib/sla-db';
+import { alasanTerkunciReschedule } from '@/lib/reschedule';
+import { kontenTerkunciReschedule } from '@/lib/reschedule-db';
 import { punyaSla, wibDateStr, wibHHmm } from '@/lib/sla';
 
 const BISA_DIPLOT = ['menunggu_plotting', 'to_do'];
@@ -84,6 +86,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         { status: 400 }
       );
     }
+
+    const terkunci = alasanTerkunciReschedule(await kontenTerkunciReschedule(konten.id), 'Mengubah plotting');
+    if (terkunci) return NextResponse.json({ error: terkunci }, { status: 400 });
 
     const picIds: number[] = Array.isArray(pic_ids) ? pic_ids.map(Number).filter(Number.isInteger) : [];
     const now = await simNow();
