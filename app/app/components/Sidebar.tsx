@@ -145,10 +145,10 @@ export default function Sidebar() {
   ];
   const masterOpen = masterManual ?? inMaster;
 
-  // Menu Monitoring: sub menu Monitoring SLA dan Monitoring Productivity, di atas grup Service Level
+  // Menu Monitoring: sub menu Monitoring SLA, di atas grup Service Level.
+  // Monitoring Productivity disembunyikan karena tidak ada di permintaan sistem; halaman /productivity tetap ada.
   const monitoringItems: SubMenu[] = [
     { label: 'Monitoring SLA', href: '/monitoring', active: pathname.startsWith('/monitoring') },
-    { label: 'Monitoring Productivity', href: '/productivity', active: pathname.startsWith('/productivity') },
   ];
   const inMonitoring = monitoringItems.some(i => i.active);
   const monitoringOpen = monitoringManual ?? inMonitoring;
