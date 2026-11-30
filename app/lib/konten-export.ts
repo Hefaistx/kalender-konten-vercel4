@@ -1,5 +1,5 @@
 // Pembentuk baris ekspor Daftar Konten (Excel): baris terfilter menjadi kolom yang sama dengan tabel di layar.
-import { TAHAP_LABEL, TahapKode, diffMinutes, fmtDurasi, fmtJam, unggahMulai, wibDateStr } from './sla';
+import { STATUS_TAYANG_LABEL, StatusTayang, TAHAP_LABEL, TahapKode, diffMinutes, fmtDurasi, fmtJam, unggahMulai, wibDateStr } from './sla';
 import { formatPicLabel } from './pic-utils';
 
 export type KontenExportRow = {
@@ -13,6 +13,8 @@ export type KontenExportRow = {
   produksi_rencana: { rencana_mulai: string | null; rencana_selesai: string | null } | null;
   tahap_aktif: { tahap: string; attempt: number; tersedia_at: string; batas_at: string | null; durasi_menit: number; rencana_mulai: string | null } | null;
   jam_tayang: string | null;
+  jam_manager: string | null;
+  status_sla?: StatusTayang | null; // penilaian SLA konten (sama dengan Monitoring); kosong = belum dinilai
   workflow_status: string;
   pic_name: string | null;
   platform_nama: string | null;
@@ -86,6 +88,11 @@ export function buildPlatformStr(platform: string | null, tipe: string | null): 
 
 const tglDMY = (iso: string) => wibDateStr(new Date(iso)).split('-').reverse().join('-');
 
+/** Jam Mulai Approval Manager hasil plotting; null bila konten belum diplot. */
+export function jamMulaiApprovalManager(k: Pick<KontenExportRow, 'plotted_at' | 'jam_manager'>): { tanggal: string; jam: string } | null {
+  return k.plotted_at && k.jam_manager ? { tanggal: tglDMY(k.jam_manager), jam: fmtJam(k.jam_manager) } : null;
+}
+
 /** Teks kolom Sisa Waktu, sama dengan yang tampil di tabel. nowMs null = jam simulasi belum siap. */
 export function sisaWaktuText(k: KontenExportRow, nowMs: number | null): string {
   const t = k.tahap_aktif && k.tahap_aktif.batas_at && !['done', 'cancelled', 'taken_down'].includes(k.workflow_status) ? k.tahap_aktif : null;
@@ -103,7 +110,7 @@ export function sisaWaktuText(k: KontenExportRow, nowMs: number | null): string 
 
 export const KONTEN_EXPORT_HEAD = [
   'No.', 'ID', 'Materi', 'Tgl Tayang', 'Akun', 'Platform', 'Konten', 'Jenis Konten',
-  'PIC', 'Bobot', 'Tgl Produksi', 'Sisa Waktu', 'Lokasi', 'Target Insight', 'Status',
+  'PIC', 'Bobot', 'Tgl Produksi', 'Jam Mulai Approval Manager', 'Sisa Waktu', 'Lokasi', 'Target Insight', 'Status', 'Status SLA',
 ];
 
 /** Baris terfilter (seluruh halaman, bukan hanya halaman aktif) menjadi baris ekspor; kosong menghasilkan daftar kosong. */
@@ -117,6 +124,7 @@ export function buildKontenExportRows(rows: KontenExportRow[], nowMs: number | n
     const produksi = (k.plotted_at || k.kategori === 'non_sosmed') && k.tanggal_produksi
       ? formatDateDMY(k.tanggal_produksi) + (k.plotted_at && r?.rencana_mulai && r.rencana_selesai ? ` ${fmtJam(r.rencana_mulai)}–${fmtJam(r.rencana_selesai)} WIB` : '')
       : '-';
+    const manager = jamMulaiApprovalManager(k);
     return [
       i + 1,
       formatKontenId(k),
@@ -129,10 +137,12 @@ export function buildKontenExportRows(rows: KontenExportRow[], nowMs: number | n
       formatPicLabel(k.pic_name),
       bobot,
       produksi,
+      manager ? `${manager.tanggal} ${manager.jam} WIB` : '-',
       sisaWaktuText(k, nowMs),
       buildLokasi(k.tipe_lokasi, k.lokasi_kota, k.properti_nama),
       k.target_insight_nama ?? '-',
       STATUS_LABELS[k.workflow_status] ?? k.workflow_status,
+      k.status_sla ? STATUS_TAYANG_LABEL[k.status_sla] : '-',
     ];
   });
 }

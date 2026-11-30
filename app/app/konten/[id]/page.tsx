@@ -1,10 +1,15 @@
 'use client';
 
 import RescheduleForm from './reschedule-form';
+import PauseModal from '../../components/PauseModal';
+import { useDialog } from '../../components/useDialog';
+import KeputusanPermintaan from './keputusan-permintaan';
+import { tampilAjukanPause, tampilAjukanReschedule, tampilKeputusanPause, tampilKeputusanReschedule } from '@/lib/konten-aksi';
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
 import { fmtJam, fmtWib, fmtDurasi, isNonSosmed, KATEGORI_LABEL, normKategori, peringatanMulaiAwal, TAHAP_LABEL } from '@/lib/sla';
+import { fmtSisaProduksi, waktuAcuanSla } from '@/lib/pause';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
 import { useSimNow } from '@/lib/use-sim-now';
 import { formatPicLabel, formatUserLabel, formatKontenKode, USER_ROLES, isPicOf, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
@@ -125,14 +130,14 @@ type TimelineEvent = {
   foto?: string | null;
 };
 
-function HasilTahap({ t, now }: { t: TahapRow; now: string }) {
+function HasilTahap({ t, now, dijedaSejak }: { t: TahapRow; now: string; dijedaSejak?: string | null }) {
   if (t.selesai_at) {
     return t.hasil === 'over'
       ? <span className="text-red-600 font-semibold">Over {t.over_menit} menit</span>
       : <span className="text-emerald-600 font-semibold">On-time</span>;
   }
   if (t.tersedia_at) {
-    const lewat = t.batas_at && new Date(now) > new Date(t.batas_at);
+    const lewat = t.batas_at && waktuAcuanSla(t.tahap, new Date(now), dijedaSejak) > new Date(t.batas_at);
     return lewat ? <span className="text-red-600 font-semibold">Melewati batas</span> : <span className="text-blue-600 font-semibold">Berjalan</span>;
   }
   return <span className="text-slate-400">Belum</span>;
@@ -154,7 +159,7 @@ function aktualTahap(t: TahapRow, now: string): string {
 const thSla = 'px-3 py-2 font-semibold text-xs uppercase tracking-wide';
 
 /** Satu tabel tahap. Kolom Rencana hanya dipakai pada pengerjaan awal dan publikasi (revisi tidak punya rencana). */
-function TahapTable({ rows, now, rencana }: { rows: TahapRow[]; now: string; rencana: boolean }) {
+function TahapTable({ rows, now, rencana, dijedaSejak }: { rows: TahapRow[]; now: string; rencana: boolean; dijedaSejak: string | null }) {
   return (
     <table className="w-full text-sm">
       <thead>
@@ -175,7 +180,7 @@ function TahapTable({ rows, now, rencana }: { rows: TahapRow[]; now: string; ren
             {rencana && <td className="px-3 py-2 text-slate-500 tabular-nums whitespace-nowrap">{t.rencana_mulai ? `${fmtJam(t.rencana_mulai)} - ${fmtJam(t.rencana_selesai)}` : '-'}</td>}
             <td className="px-3 py-2 text-slate-500 tabular-nums whitespace-nowrap">{aktualTahap(t, now)}</td>
             <td className="px-3 py-2 text-slate-500 tabular-nums">{fmtJam(t.batas_at)}</td>
-            <td className="px-3 py-2"><HasilTahap t={t} now={now} /></td>
+            <td className="px-3 py-2"><HasilTahap t={t} now={now} dijedaSejak={dijedaSejak} /></td>
           </tr>
         ))}
       </tbody>
@@ -184,8 +189,8 @@ function TahapTable({ rows, now, rencana }: { rows: TahapRow[]; now: string; ren
 }
 
 /** Kelompok per putaran: putaran yang sudah lewat diciutkan jadi satu baris ringkasan, bisa dibuka. */
-function RoundGroup({ title, summary, rows, now, rencana, defaultOpen }: {
-  title: string; summary?: string; rows: TahapRow[]; now: string; rencana: boolean; defaultOpen: boolean;
+function RoundGroup({ title, summary, rows, now, rencana, defaultOpen, dijedaSejak }: {
+  title: string; summary?: string; rows: TahapRow[]; now: string; rencana: boolean; defaultOpen: boolean; dijedaSejak: string | null;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -204,7 +209,7 @@ function RoundGroup({ title, summary, rows, now, rencana, defaultOpen }: {
           </svg>
         </span>
       </button>
-      {open && <div className="overflow-x-auto"><TahapTable rows={rows} now={now} rencana={rencana} /></div>}
+      {open && <div className="overflow-x-auto"><TahapTable rows={rows} now={now} rencana={rencana} dijedaSejak={dijedaSejak} /></div>}
     </div>
   );
 }
@@ -241,6 +246,9 @@ function SlaPanel({ konten }: { konten: Konten }) {
     return <p className="text-sm text-slate-500">{pesan[konten.workflow_status] ?? 'Konten ini tidak memiliki jadwal SLA (data sebelum fitur Service Level).'}</p>;
   }
 
+  const dijedaSejak = konten.sedang_pause
+    ? [...(konten.pauses ?? [])].reverse().find(x => x.status === 'disetujui')?.disetujui_at ?? null
+    : null;
   const proj = konten.projection;
   const done = konten.workflow_status === 'done' || konten.workflow_status === 'taken_down';
   const warnings = konten.plotting_warnings ?? [];
@@ -277,8 +285,9 @@ function SlaPanel({ konten }: { konten: Konten }) {
           .map(t => {
             const label = TAHAP_LABEL[t.tahap as keyof typeof TAHAP_LABEL] ?? t.tahap;
             if (t.selesai_at) return t.hasil === 'over' && (t.over_menit ?? 0) > 0 ? `${label}${t.attempt > 1 && t.tahap !== 'unggah' ? ` (#${t.attempt})` : ''} +${fmtDurasi(t.over_menit ?? 0)}` : null;
-            if (t.tersedia_at && t.batas_at && nowMs > new Date(t.batas_at).getTime()) {
-              return `${label} +${fmtDurasi((nowMs - new Date(t.batas_at).getTime()) / 60_000)} (berjalan)`;
+            const acuan = waktuAcuanSla(t.tahap, new Date(nowMs), dijedaSejak).getTime();
+            if (t.tersedia_at && t.batas_at && acuan > new Date(t.batas_at).getTime()) {
+              return `${label} +${fmtDurasi((acuan - new Date(t.batas_at).getTime()) / 60_000)} (${dijedaSejak && (t.tahap === 'produksi' || t.tahap === 'revisi') ? 'dijeda' : 'berjalan'})`;
             }
             return null;
           })
@@ -299,6 +308,7 @@ function SlaPanel({ konten }: { konten: Konten }) {
       <div className="space-y-3">
         {buildRounds(konten.tahap).map(g => (
           <RoundGroup
+            dijedaSejak={dijedaSejak}
             key={g.title}
             title={g.title}
             summary={g.berikutnya ? g.summary : undefined}
@@ -309,7 +319,7 @@ function SlaPanel({ konten }: { konten: Konten }) {
           />
         ))}
         {konten.tahap.some(t => t.tahap === 'unggah') && (
-          <RoundGroup title="Publikasi" rows={konten.tahap.filter(t => t.tahap === 'unggah')} now={nowIso} rencana defaultOpen />
+          <RoundGroup dijedaSejak={dijedaSejak} title="Publikasi" rows={konten.tahap.filter(t => t.tahap === 'unggah')} now={nowIso} rencana defaultOpen />
         )}
       </div>
       <p className="text-xs text-slate-400">Waktu simulasi {fmtWib(nowIso)}. Jam SLA approver dihitung sejak konten tersedia untuknya, tidak lebih awal dari jadwal rencana tahap itu. Rencana hanya ada pada pengerjaan awal dan publikasi; putaran revisi tidak punya rencana.</p>
@@ -334,6 +344,8 @@ export default function KontenDetailPage() {
   const [rejectLoading, setRejectLoading] = useState(false);
   const [rejectTingkat, setRejectTingkat] = useState('');
   const [reschedOpen, setReschedOpen] = useState(false);
+  const [pauseOpen, setPauseOpen] = useState(false);
+  const { dialog, konfirmasi, info } = useDialog();
   const [mulaiLoading, setMulaiLoading] = useState(false);
   const [mulaiError, setMulaiError] = useState('');
   const [rejectError, setRejectError] = useState('');
@@ -382,7 +394,7 @@ export default function KontenDetailPage() {
   async function doMulai() {
     const produksi = konten?.tahap.find(t => t.tahap === 'produksi' && t.attempt === 1);
     const peringatan = peringatanMulaiAwal(produksi?.rencana_mulai, simMs !== null ? new Date(simMs).toISOString() : konten?.now);
-    if (peringatan && !window.confirm(peringatan)) return;
+    if (peringatan && !(await konfirmasi({ judul: 'Mulai Kerjakan', pesan: peringatan, tombol: 'Mulai' }))) return;
     setMulaiLoading(true);
     setMulaiError('');
     const res = await fetch(`/api/konten/${id}/mulai`, {
@@ -396,19 +408,6 @@ export default function KontenDetailPage() {
     load();
   }
 
-  async function doPause() {
-    const alasan = window.prompt('Alasan Pause (wajib). Permintaan perlu disetujui Head Multimedia lalu Manager BDSM:');
-    if (!alasan?.trim()) return;
-    setMulaiError('');
-    const res = await fetch(`/api/konten/${id}/pause`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: userId, alasan: alasan.trim() }),
-    });
-    if (!res.ok) { setMulaiError((await res.json()).error ?? 'Gagal mengajukan Pause'); return; }
-    load();
-  }
-
   async function doResume() {
     setMulaiError('');
     const res = await fetch(`/api/konten/${id}/resume`, {
@@ -418,7 +417,7 @@ export default function KontenDetailPage() {
     });
     const data = await res.json();
     if (!res.ok) { setMulaiError(data.error ?? 'Gagal Resume'); return; }
-    if (data.warnings?.length) window.alert(`Peringatan:\n${data.warnings.join('\n')}`);
+    if (data.warnings?.length) void info('Peringatan setelah Resume', data.warnings.join('\n'));
     window.dispatchEvent(new Event('konten-changed'));
     load();
   }
@@ -519,9 +518,13 @@ export default function KontenDetailPage() {
   const isOwnerPic = isPicOf(userId, konten.pic_name);
   const pauseTerbuka = konten.pauses?.find(p => p.status === 'pending_head_multimedia' || p.status === 'pending_manager_smbd');
   const pauseAktif = konten.sedang_pause ? [...(konten.pauses ?? [])].reverse().find(p => p.status === 'disetujui') : undefined;
-  const bisaAjukanPause = isOwnerPic && !konten.sedang_pause && !pauseTerbuka && !!konten.plotted_at && (status === 'on_progress' || status.startsWith('rejected_'));
   const reschedKunci = !!konten.reschedule_terbuka;
-  const bisaAjukanReschedule = !nonSosmed && (role === 'head_multimedia' || role === 'head_dm') && !reschedKunci && !!konten.jam_tayang && ['menunggu_plotting', 'to_do'].includes(status);
+  const aksi = {
+    workflow_status: status, kategori: konten.kategori, plotted_at: konten.plotted_at, jam_tayang: konten.jam_tayang,
+    sedang_pause: konten.sedang_pause, pause_terbuka: !!pauseTerbuka, reschedule_terbuka: reschedKunci,
+  };
+  const bisaAjukanPause = tampilAjukanPause(aksi, isOwnerPic);
+  const bisaAjukanReschedule = tampilAjukanReschedule(aksi, role);
   const canSubmit = isOwnerPic && canSubmitLink(status) && !konten.sedang_pause;
   const lastRejectApproval = [...konten.approvals].reverse().find(a => a.action === 'reject');
 
@@ -645,7 +648,7 @@ export default function KontenDetailPage() {
             )}
             {bisaAjukanPause && (
               <button
-                onClick={doPause}
+                onClick={() => setPauseOpen(true)}
                 className="px-4 py-2 text-sm font-semibold rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors cursor-pointer"
               >
                 Ajukan Pause
@@ -670,7 +673,7 @@ export default function KontenDetailPage() {
             {canDeleteKonten(status) && (
               <button
                 onClick={async () => {
-                  if (!window.confirm('Hapus konten ini? Tindakan tidak bisa dibatalkan.')) return;
+                  if (!(await konfirmasi({ judul: 'Hapus konten ini?', pesan: 'Tindakan ini tidak bisa dibatalkan.', tombol: 'Hapus', bahaya: true }))) return;
                   await fetch(`/api/konten/${id}`, { method: 'DELETE' });
                   router.push('/konten');
                 }}
@@ -690,9 +693,19 @@ export default function KontenDetailPage() {
         </p>
       )}
       {reschedOpen && <RescheduleForm kontenId={Number(id)} userId={userId} onCancel={() => setReschedOpen(false)} onDone={() => { setReschedOpen(false); load(); }} />}
+      {pauseOpen && (
+        <PauseModal
+          kontenId={Number(id)}
+          userId={userId}
+          judul={konten.materi ?? konten.judul}
+          onClose={() => setPauseOpen(false)}
+          onDone={() => { setPauseOpen(false); load(); }}
+        />
+      )}
+      {dialog}
       {pauseAktif && (
         <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-          Konten dijeda (Pause) sejak {pauseAktif.disetujui_at ? fmtJam(pauseAktif.disetujui_at) : '-'}. Waktu produksi dibekukan, sisa {fmtDurasi(pauseAktif.sisa_menit ?? 0)}. Alasan: {pauseAktif.alasan}
+          Konten dijeda (Pause) sejak {pauseAktif.disetujui_at ? fmtJam(pauseAktif.disetujui_at) : '-'}. Waktu produksi dibekukan, {(pauseAktif.sisa_menit ?? 0) < 0 ? 'sudah' : 'sisa'} {fmtSisaProduksi(pauseAktif.sisa_menit ?? 0)}. Alasan: {pauseAktif.alasan}
         </p>
       )}
       {pauseTerbuka && (
@@ -1151,6 +1164,13 @@ export default function KontenDetailPage() {
               </table>
             </div>
           </Section>
+
+          {pauseTerbuka && tampilKeputusanPause(pauseTerbuka.status, role) && (
+            <KeputusanPermintaan key={`pause-${pauseTerbuka.id}-${pauseTerbuka.status}`} jenis="pause" permintaanId={pauseTerbuka.id} userId={userId} onDone={load} />
+          )}
+          {konten.reschedule_terbuka && tampilKeputusanReschedule(reschedKunci, role) && (
+            <KeputusanPermintaan key={`reschedule-${konten.reschedule_terbuka.id}`} jenis="reschedule" permintaanId={konten.reschedule_terbuka.id} userId={userId} onDone={load} />
+          )}
 
           {isPendingApprovalForRole && (
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex justify-end gap-2">

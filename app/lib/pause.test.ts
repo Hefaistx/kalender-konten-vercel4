@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toWib } from './sla';
+import { statusSla, toWib } from './sla';
 import {
   bolehAjukanPause,
   bolehResume,
@@ -12,6 +12,8 @@ import {
   ringkasPause,
   sisaProduksiSaatDisetujui,
   statusPermintaanPause,
+  fmtSisaProduksi,
+  waktuAcuanSla,
 } from './pause';
 
 const at = (hhmm: string) => toWib('2026-11-24', hhmm);
@@ -25,8 +27,31 @@ describe('Pause: aritmetika sisa waktu dan deadline', () => {
     expect(deadlineSetelahResume(at('14:00'), 100).getTime()).toBe(at('15:40').getTime());
   });
 
-  it('sisa tidak pernah negatif bila deadline sudah lewat saat disetujui', () => {
-    expect(sisaProduksiSaatDisetujui(at('12:00'), at('12:30'))).toBe(0);
+  it('sisa negatif bila batas sudah lewat saat disetujui: keterlambatan tidak dihapus', () => {
+    expect(sisaProduksiSaatDisetujui(at('12:00'), at('12:30'))).toBe(-30);
+  });
+
+  it('telat sebagian menit dibulatkan seperti hitungan Over', () => {
+    expect(sisaProduksiSaatDisetujui(at('12:00'), new Date(at('12:30').getTime() + 1000))).toBe(-31);
+  });
+
+  it('sudah telat 30 menit, resume 14:00, selesai 14:10 -> Over 40 menit', () => {
+    const batasBaru = deadlineSetelahResume(at('14:00'), sisaProduksiSaatDisetujui(at('12:00'), at('12:30')));
+    expect(statusSla(at('14:10'), batasBaru)).toEqual({ hasil: 'over', overMenit: 40 });
+    expect(statusSla(at('14:00'), batasBaru)).toEqual({ hasil: 'over', overMenit: 30 });
+  });
+
+  it('teks sisa waktu: Over bila minus', () => {
+    expect(fmtSisaProduksi(100)).toBe('1 jam 40 menit');
+    expect(fmtSisaProduksi(0)).toBe('0 menit');
+    expect(fmtSisaProduksi(-30)).toBe('Over 30 menit');
+  });
+
+  it('selama dijeda, produksi dan revisi dihitung sampai Pause disetujui; tahap lain tetap sampai sekarang', () => {
+    expect(waktuAcuanSla('produksi', at('15:00'), at('12:30'))).toEqual(at('12:30'));
+    expect(waktuAcuanSla('revisi', at('15:00'), at('12:30').toISOString())).toEqual(at('12:30'));
+    expect(waktuAcuanSla('head_dm', at('15:00'), at('12:30'))).toEqual(at('15:00'));
+    expect(waktuAcuanSla('produksi', at('15:00'), null)).toEqual(at('15:00'));
   });
 
   it('waktu menunggu approval tetap dihitung kerja: sisa dibekukan saat Manager setuju, bukan saat diajukan', () => {

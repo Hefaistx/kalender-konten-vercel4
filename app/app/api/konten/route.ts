@@ -17,6 +17,12 @@ export async function GET() {
            WHERE konten_id = k.id AND tersedia_at IS NOT NULL AND selesai_at IS NULL
            ORDER BY id DESC LIMIT 1) t) AS tahap_aktif,
         k.tanggal_tayang::text AS tanggal_tayang_str,
+        EXISTS (SELECT 1 FROM konten_pause kps
+                WHERE kps.konten_id = k.id AND kps.status IN ('pending_head_multimedia', 'pending_manager_smbd')) AS pause_terbuka,
+        (SELECT kpd.sisa_menit FROM konten_pause kpd
+         WHERE kpd.konten_id = k.id AND kpd.status = 'disetujui' ORDER BY kpd.id DESC LIMIT 1) AS pause_sisa_menit,
+        EXISTS (SELECT 1 FROM konten_reschedule krs
+                WHERE krs.status = 'menunggu' AND (krs.konten_a_id = k.id OR krs.konten_b_id = k.id)) AS reschedule_terbuka,
         (SELECT b.bobot FROM master_bobot_task b WHERE b.id = k.bobot_id) AS bobot,
         (SELECT kt.durasi_menit FROM konten_tahap kt WHERE kt.konten_id = k.id AND kt.tahap = 'produksi' AND kt.attempt = 1 LIMIT 1) AS produksi_durasi_menit,
         (SELECT row_to_json(x) FROM (SELECT rencana_mulai, rencana_selesai FROM konten_tahap

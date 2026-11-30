@@ -9,6 +9,7 @@ import {
   WORK_END,
   addMinutes,
   diffMinutes,
+  fmtDurasi,
   jendelaBentrok,
   statusSla,
   toWib,
@@ -31,10 +32,25 @@ export const PAUSE_TAHAP_ROLE: Record<'pending_head_multimedia' | 'pending_manag
   pending_manager_smbd: 'manager_smbd',
 };
 
-/** Sisa waktu produksi (menit, dibulatkan ke atas, tidak negatif) yang dibekukan saat Manager menyetujui. */
+/**
+ * Sisa waktu produksi (menit) yang dibekukan saat Manager menyetujui. Minus berarti sudah Over sebelum dijeda:
+ * keterlambatan itu tetap dihitung, yang dimaafkan hanya lama jedanya.
+ */
 export function sisaProduksiSaatDisetujui(batasProduksi: Date, disetujuiAt: Date): number {
   const sisa = diffMinutes(batasProduksi, disetujuiAt);
-  return sisa > 0 ? Math.ceil(sisa) : 0;
+  // sisa dan keterlambatan sama-sama dibulatkan ke atas, seperti hitungan Over di statusSla
+  return sisa >= 0 ? Math.ceil(sisa) : Math.floor(sisa);
+}
+
+export const fmtSisaProduksi = (sisaMenit: number): string =>
+  sisaMenit < 0 ? `Over ${fmtDurasi(sisaMenit)}` : fmtDurasi(sisaMenit);
+
+/**
+ * Waktu pembanding terhadap batas sebuah tahap yang belum selesai. Selama dijeda, produksi dan revisi berhenti
+ * di waktu Pause disetujui, sehingga Over yang sudah ada tetap terlihat tanpa bertambah.
+ */
+export function waktuAcuanSla(tahap: string, now: Date, dijedaSejak: Date | string | null | undefined): Date {
+  return dijedaSejak && (tahap === 'produksi' || tahap === 'revisi') ? new Date(dijedaSejak) : now;
 }
 
 /** Deadline produksi baru saat Resume = waktu resume + sisa waktu. */
@@ -92,6 +108,7 @@ export function bolehResume(a: { sedangPause: boolean }): string | null {
 
 /** Peringatan saja: jendela produksi baru (resume sampai deadline baru) beririsan dengan konten lain milik PIC. */
 export function peringatanResumeBentrok(resumeAt: Date, deadlineBaru: Date, lain: JendelaLain[]): string[] {
+  if (deadlineBaru < resumeAt) deadlineBaru = resumeAt; // sudah Over: batas baru ada di belakang waktu Resume
   return lain
     .filter(o => jendelaBentrok(resumeAt, deadlineBaru, o.mulai, o.selesai))
     .map(

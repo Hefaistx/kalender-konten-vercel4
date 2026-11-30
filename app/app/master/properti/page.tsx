@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { unduhExcel } from '@/lib/export-excel';
 import ExportButtons from '../../components/ExportButtons';
+import { useDialog } from '../../components/useDialog';
 
 const MASTER_TABS = [
   { href: '/master/akun',           label: 'Akun' },
@@ -18,6 +19,7 @@ const MASTER_TABS = [
 type Properti = { id: number; nama: string; kota: string };
 
 export default function MasterPropertiPage() {
+  const { dialog, konfirmasi } = useDialog();
   const [items, setItems] = useState<Properti[]>([]);
   const [form, setForm] = useState({ nama: '', kota: '' });
   const [editId, setEditId] = useState<number | null>(null);
@@ -58,7 +60,7 @@ export default function MasterPropertiPage() {
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Hapus properti ini?')) return;
+    if (!(await konfirmasi({ judul: 'Hapus properti ini?', pesan: 'Tindakan ini tidak bisa dibatalkan.', tombol: 'Hapus', bahaya: true }))) return;
     await fetch(`/api/properti/${id}`, { method: 'DELETE' });
     load();
   }
@@ -67,6 +69,7 @@ export default function MasterPropertiPage() {
 
   return (
     <div>
+      {dialog}
       <div className="flex gap-1.5 mb-6 flex-wrap print:hidden">
         {MASTER_TABS.map(t => (
           <Link key={t.href} href={t.href}

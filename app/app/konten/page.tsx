@@ -9,8 +9,13 @@ import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
 import { wibDayAsLocal } from '@/lib/sim-now';
 import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_ROLES, isPicOf, splitPicNames, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 import ExportButtons from '../components/ExportButtons';
+import PauseModal from '../components/PauseModal';
+import { useDialog } from '../components/useDialog';
+import RescheduleForm from './[id]/reschedule-form';
+import { tampilAjukanPause, tampilAjukanReschedule, tampilResume } from '@/lib/konten-aksi';
 import { unduhExcel } from '@/lib/export-excel';
-import { KONTEN_EXPORT_HEAD, buildKontenExportRows, buildLokasi, buildPlatformStr, formatDateDMY, formatKontenId } from '@/lib/konten-export';
+import { KONTEN_EXPORT_HEAD, buildKontenExportRows, buildLokasi, buildPlatformStr, formatDateDMY, formatKontenId, jamMulaiApprovalManager } from '@/lib/konten-export';
+import { StatusTayangChip, type Tayang } from '../components/StatusTayang';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
 type Konten = {
@@ -21,11 +26,15 @@ type Konten = {
   plotted_at: string | null;
   kategori?: string;
   sedang_pause?: boolean;
+  pause_terbuka?: boolean;
+  pause_sisa_menit?: number | null; // sisa waktu yang dibekukan selama konten dijeda
+  reschedule_terbuka?: boolean;
   bobot: string | null;
   produksi_durasi_menit: number | null;
   produksi_rencana: { rencana_mulai: string | null; rencana_selesai: string | null } | null;
   tahap_aktif: { tahap: string; attempt: number; tersedia_at: string; batas_at: string | null; durasi_menit: number; rencana_mulai: string | null } | null;
   jam_tayang: string | null;
+  jam_manager: string | null;
   perlu_plot_ulang: boolean | null;
   workflow_status: string;
   pic_name: string | null;
@@ -257,6 +266,7 @@ const EMPTY_FILTER: FilterState = {
 
 export default function KontenPage() {
   const [list, setList] = useState<Konten[]>([]);
+  const [statusSlaMap, setStatusSlaMap] = useState<Record<number, Tayang>>({});
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [allJenisKonten, setAllJenisKonten] = useState<string[]>([]);
   const [allAkun, setAllAkun] = useState<string[]>([]);
@@ -285,6 +295,11 @@ export default function KontenPage() {
   const [submitLinkLoading, setSubmitLinkLoading] = useState(false);
   const [submitLinkError, setSubmitLinkError] = useState('');
 
+  const [pauseModal, setPauseModal] = useState<{ id: number; judul: string } | null>(null);
+  const [reschedId, setReschedId] = useState<number | null>(null);
+  const { dialog, konfirmasi, info } = useDialog();
+  const [resumeLoading, setResumeLoading] = useState<Set<number>>(new Set());
+
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -296,6 +311,12 @@ export default function KontenPage() {
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then(data => { if (Array.isArray(data)) setList(data); window.dispatchEvent(new Event('konten-changed')); })
       .catch(err => console.error('loadList failed:', err));
+    // Status SLA memakai hitungan yang sama dengan Monitoring dan Approval
+    fetch('/api/sla/monitoring', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then((m: { konten: { id: number; status_tayang: Tayang }[] }) =>
+        setStatusSlaMap(Object.fromEntries(m.konten.map(x => [x.id, x.status_tayang]))))
+      .catch(err => console.error('Status SLA gagal dimuat:', err));
   }
 
   useClockRefresh(loadList);
@@ -322,16 +343,16 @@ export default function KontenPage() {
   }, []);
 
   async function doDelete(id: number) {
-    if (!window.confirm('Hapus konten ini?')) return;
+    if (!(await konfirmasi({ judul: 'Hapus konten ini?', pesan: 'Tindakan ini tidak bisa dibatalkan.', tombol: 'Hapus', bahaya: true }))) return;
     const res = await fetch(`/api/konten/${id}`, { method: 'DELETE' });
-    if (!res.ok) { window.alert('Gagal menghapus konten. Coba lagi.'); return; }
+    if (!res.ok) { void info('Gagal menghapus', 'Gagal menghapus konten. Coba lagi.'); return; }
     loadList();
   }
 
   async function doMulaiKerjakan(id: number, rencanaMulai?: string | null) {
     if (mulaiLoading.has(id)) return;
     const peringatan = peringatanMulaiAwal(rencanaMulai, nowIso);
-    if (peringatan && !window.confirm(peringatan)) return;
+    if (peringatan && !(await konfirmasi({ judul: 'Mulai Kerjakan', pesan: peringatan, tombol: 'Mulai' }))) return;
     setMulaiLoading(prev => new Set(prev).add(id));
     const res = await fetch(`/api/konten/${id}/mulai`, {
       method: 'POST',
@@ -341,15 +362,33 @@ export default function KontenPage() {
     setMulaiLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      window.alert(data.error ? `Gagal: ${data.error}` : 'Gagal mengubah status. Coba lagi.');
+      void info('Gagal memulai', data.error ?? 'Gagal mengubah status. Coba lagi.');
       return;
     }
     loadList();
   }
 
+  async function doResume(id: number) {
+    if (resumeLoading.has(id)) return;
+    setResumeLoading(prev => new Set(prev).add(id));
+    try {
+      const res = await fetch(`/api/konten/${id}/resume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { void info('Gagal Resume', data.error ?? 'Coba lagi.'); return; }
+      if (data.warnings?.length) void info('Peringatan setelah Resume', data.warnings.join('\n'));
+      loadList();
+    } finally {
+      setResumeLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
+    }
+  }
+
   async function doTakedown(id: number) {
     if (takedownLoading.has(id)) return;
-    if (!window.confirm('Takedown konten ini? Status akan berubah jadi Taken Down.')) return;
+    if (!(await konfirmasi({ judul: 'Takedown konten ini?', pesan: 'Status akan berubah jadi Taken Down.', tombol: 'Takedown', bahaya: true }))) return;
     setTakedownLoading(prev => new Set(prev).add(id));
     try {
       const res = await fetch(`/api/konten/${id}/takedown`, {
@@ -359,7 +398,7 @@ export default function KontenPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        window.alert(data.error ? `Gagal: ${data.error}` : 'Gagal takedown konten. Coba lagi.');
+        void info('Gagal takedown', data.error ?? 'Gagal takedown konten. Coba lagi.');
       } else {
         loadList();
       }
@@ -370,7 +409,7 @@ export default function KontenPage() {
 
   async function doCancel(id: number) {
     if (cancelLoading.has(id)) return;
-    if (!window.confirm('Batalkan konten ini? Status akan berubah jadi Cancelled dan tidak bisa diedit.')) return;
+    if (!(await konfirmasi({ judul: 'Batalkan konten ini?', pesan: 'Status akan berubah jadi Cancelled dan tidak bisa diedit.', tombol: 'Batalkan konten', bahaya: true }))) return;
     setCancelLoading(prev => new Set(prev).add(id));
     try {
       const res = await fetch(`/api/konten/${id}`, {
@@ -380,7 +419,7 @@ export default function KontenPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        window.alert(data.error ? `Gagal: ${data.error}` : 'Gagal membatalkan konten. Coba lagi.');
+        void info('Gagal membatalkan', data.error ?? 'Gagal membatalkan konten. Coba lagi.');
       } else {
         loadList();
       }
@@ -546,11 +585,11 @@ export default function KontenPage() {
         judul: 'Daftar Konten',
         subjudul: `${filtered.length} konten`,
         head: KONTEN_EXPORT_HEAD,
-        rows: buildKontenExportRows(filtered, simMs),
+        rows: buildKontenExportRows(filtered.map(k => ({ ...k, status_sla: statusSlaMap[k.id] })), simMs),
         berkas: 'DaftarKonten.xlsx',
         sheet: 'Konten',
       });
-    } catch { window.alert('Gagal export Excel. Coba lagi.'); }
+    } catch { void info('Gagal export', 'Gagal export Excel. Coba lagi.'); }
   };
 
   return (
@@ -820,10 +859,12 @@ export default function KontenPage() {
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">PIC</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Bobot</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Tgl Produksi</th>
+              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Jam Mulai Approval Manager</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Sisa Waktu</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Lokasi</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Target Insight</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
+              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Status SLA</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right print:hidden">Aksi</th>
             </tr>
           </thead>
@@ -859,15 +900,25 @@ export default function KontenPage() {
                     <span className="block text-xs font-semibold text-blue-600">{fmtJam(k.produksi_rencana.rencana_mulai)}–{fmtJam(k.produksi_rencana.rencana_selesai)} WIB</span>
                   )}
                 </td>
+                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
+                  {(() => {
+                    const m = jamMulaiApprovalManager(k);
+                    return m ? <>{m.tanggal}<span className="block text-xs font-semibold text-blue-600">{m.jam} WIB</span></> : '-';
+                  })()}
+                </td>
                 {(() => {
                   // sisa waktu mengikuti tahap yang sedang berjalan: produksi, revisi, approval, atau upload
                   const t = k.tahap_aktif && k.tahap_aktif.batas_at && !['done', 'cancelled', 'taken_down'].includes(k.workflow_status) ? k.tahap_aktif : null;
                   if (!t) return <td className="px-4 py-3.5 text-slate-400">-</td>;
                   const label = TAHAP_LABEL[t.tahap as TahapKode] ?? t.tahap;
                   if (k.sedang_pause && (t.tahap === 'produksi' || t.tahap === 'revisi')) {
+                    const beku = k.pause_sisa_menit;
                     return (
                       <td className="px-4 py-3.5 tabular-nums min-w-[200px]">
-                        <span className="text-amber-600 font-semibold">Dijeda (Pause)</span>
+                        {beku == null ? <span className="text-slate-400">-</span>
+                          : beku >= 0
+                            ? <span className="text-slate-600">{fmtDurasi(beku)}</span>
+                            : <span className="text-red-600 font-semibold">Over {fmtDurasi(-beku)}</span>}
                         <span className="block text-xs text-slate-400 max-w-[220px]">{label} · waktu dibekukan</span>
                       </td>
                     );
@@ -900,7 +951,17 @@ export default function KontenPage() {
                 })()}
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasi(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
-                <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
+                <td className="px-4 py-3.5">
+                  <StatusBadge status={k.workflow_status} />
+                  {k.sedang_pause && (
+                    <span className="flex w-fit mt-1 px-2 py-0.5 rounded text-xs font-semibold bg-orange-100 text-orange-700">Dijeda</span>
+                  )}
+                  {k.pause_terbuka && <span className="block mt-1 text-xs text-amber-700">Pause menunggu persetujuan</span>}
+                  {k.reschedule_terbuka && <span className="block mt-1 text-xs text-violet-700">Reschedule menunggu persetujuan</span>}
+                </td>
+                <td className="px-4 py-3.5">
+                  {statusSlaMap[k.id] ? <StatusTayangChip chip={statusSlaMap[k.id]} /> : <span className="text-slate-400">-</span>}
+                </td>
                 <td className="px-4 py-3.5 print:hidden">
                   <div className="flex items-center gap-1 justify-end">
                     {role === 'tim_sosmed' && k.workflow_status === 'waiting_publish' && (
@@ -939,7 +1000,42 @@ export default function KontenPage() {
                         </svg>
                       </Link>
                     )}
-                    {isPicOf(userId, k.pic_name) && canSubmitLink(k.workflow_status) && (
+                    {tampilAjukanReschedule(k, role) && (
+                      <button
+                        onClick={() => setReschedId(k.id)}
+                        className="p-1.5 rounded-lg text-violet-600 hover:text-violet-800 hover:bg-violet-50 transition-colors cursor-pointer"
+                        title="Reschedule (tukar Jam Tayang)"
+                        aria-label={`Reschedule: ${k.materi ?? k.id}`}
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                        </svg>
+                      </button>
+                    )}
+                    {tampilAjukanPause(k, isPicOf(userId, k.pic_name)) && (
+                      <button
+                        onClick={() => setPauseModal({ id: k.id, judul: k.materi ?? k.judul })}
+                        className="p-1.5 rounded-lg text-amber-600 hover:text-amber-800 hover:bg-amber-50 transition-colors cursor-pointer"
+                        title="Ajukan Pause"
+                        aria-label={`Ajukan Pause: ${k.materi ?? k.id}`}
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                      </button>
+                    )}
+                    {tampilResume(k, isPicOf(userId, k.pic_name)) && (
+                      <button
+                        onClick={() => doResume(k.id)}
+                        disabled={resumeLoading.has(k.id)}
+                        className="px-2 py-1 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                        title="Resume (lanjutkan produksi)"
+                        aria-label={`Resume: ${k.materi ?? k.id}`}
+                      >
+                        Resume
+                      </button>
+                    )}
+                    {isPicOf(userId, k.pic_name) && !k.sedang_pause && canSubmitLink(k.workflow_status) && (
                       <button
                         onClick={() => openLinkModal(k.id, k.workflow_status)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
@@ -951,7 +1047,7 @@ export default function KontenPage() {
                         </svg>
                       </button>
                     )}
-                    {k.workflow_status === 'to_do' && isPicOf(userId, k.pic_name) && (
+                    {k.workflow_status === 'to_do' && !k.reschedule_terbuka && isPicOf(userId, k.pic_name) && (
                       <button
                         onClick={() => doMulaiKerjakan(k.id, k.produksi_rencana?.rencana_mulai)}
                         disabled={mulaiLoading.has(k.id)}
@@ -1038,7 +1134,7 @@ export default function KontenPage() {
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={15} className="px-5 py-12 text-center text-slate-400">
+                <td colSpan={18} className="px-5 py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <svg className="w-8 h-8 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -1099,6 +1195,32 @@ export default function KontenPage() {
           </div>
         </div>
       )}
+
+      {pauseModal && (
+        <PauseModal
+          kontenId={pauseModal.id}
+          userId={userId}
+          judul={pauseModal.judul}
+          onClose={() => setPauseModal(null)}
+          onDone={() => { setPauseModal(null); loadList(); }}
+        />
+      )}
+
+      {reschedId !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 print:hidden">
+          <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={() => setReschedId(null)} />
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-xl shadow-2xl rounded-xl text-left">
+            <RescheduleForm
+              kontenId={reschedId}
+              userId={userId}
+              onCancel={() => setReschedId(null)}
+              onDone={() => { setReschedId(null); loadList(); }}
+            />
+          </div>
+        </div>
+      )}
+
+      {dialog}
 
       {/* Submit Link Modal */}
       {linkModal && (

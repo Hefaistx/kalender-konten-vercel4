@@ -59,7 +59,7 @@ An approved exchange of Jam Tayang between two Konten that have not yet been Mul
 _Avoid_: Swap, tukar jadwal
 
 **Pause**:
-An approved interruption of a PIC's production, for an urgent instruction, during which the time spent is not counted against the PIC's production limit. It must be resumed the same day.
+An approved interruption of a PIC's production, for an urgent instruction, during which the time spent is not counted against the PIC's production limit. Only the paused time is excused: lateness already incurred when the Pause is approved stays counted. It must be resumed the same day.
 _Avoid_: Jeda, hold, suspend
 
 ## Approval and publishing

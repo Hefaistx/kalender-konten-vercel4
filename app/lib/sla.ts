@@ -115,6 +115,13 @@ export function statusSla(selesai: Date, batas: Date | null | undefined): { hasi
 
 export type StatusTayang = 'tepat_waktu' | 'terlambat' | 'diperkirakan_terlambat' | 'berjalan';
 
+export const STATUS_TAYANG_LABEL: Record<StatusTayang, string> = {
+  tepat_waktu: 'On-time',
+  terlambat: 'Over',
+  diperkirakan_terlambat: 'Diperkirakan Over',
+  berjalan: 'Berjalan',
+};
+
 /** Status tayang konten: hanya soal jam tayang. `now` diberikan eksplisit (waktu simulasi). */
 export function statusTayangKonten(a: {
   now: Date;

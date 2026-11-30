@@ -7,6 +7,7 @@ import { APPROVAL_ROLES, USER_ROLES } from '@/lib/pic-utils';
 import { fmtWib } from '@/lib/sla';
 import { unduhExcel } from '@/lib/export-excel';
 import ExportButtons from '../../../components/ExportButtons';
+import { useDialog } from '../../../components/useDialog';
 import { JENIS_NOTIFIKASI_LABEL, JenisNotifikasi } from '@/lib/notif-config';
 import {
   BOBOT_LABEL, KATEGORI_TAHAPAN, MASTER_INFO, MASTER_TABS, MasterRow, TAHAPAN_LABEL, isEditOnly, isMasterKind, rowTitle,
@@ -33,6 +34,7 @@ function TabBar({ kind }: { kind: string }) {
 }
 
 export default function MasterSlaListPage() {
+  const { dialog, konfirmasi } = useDialog();
   const params = useParams<{ kind: string }>();
   const kind = isMasterKind(params.kind) ? params.kind : null;
   const [rows, setRows] = useState<MasterRow[]>([]);
@@ -96,7 +98,7 @@ export default function MasterSlaListPage() {
   }
 
   async function hapus(r: MasterRow) {
-    if (!window.confirm(`Hapus "${rowTitle(kind!, r)}"?`)) return;
+    if (!(await konfirmasi({ judul: `Hapus "${rowTitle(kind!, r)}"?`, pesan: 'Tindakan ini tidak bisa dibatalkan.', tombol: 'Hapus', bahaya: true }))) return;
     setError('');
     const res = await fetch(`/api/sla/master/${kind}/${r.id}?user_id=${localStorage.getItem('active_user_id') ?? ''}`, { method: 'DELETE' });
     if (!res.ok) { setError((await res.json().catch(() => ({}))).error ?? 'Gagal menghapus'); return; }
@@ -105,6 +107,7 @@ export default function MasterSlaListPage() {
 
   return (
     <div className="max-w-5xl">
+      {dialog}
       <div className="flex items-start justify-between gap-4 mb-5">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">{info.title}</h1>

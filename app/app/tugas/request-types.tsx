@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { fmtDurasi, fmtWib } from '@/lib/sla';
+import { fmtSisaProduksi } from '@/lib/pause';
+import { fmtWib } from '@/lib/sla';
 
 /** Jenis permintaan yang tampil di menu Approval. Tambah jenis baru (Reschedule) di sini. */
 export type RequestType = 'approval_konten' | 'pause' | 'reschedule';
@@ -46,7 +47,7 @@ export const REQUEST_TYPES: Record<RequestType, RequestTypeDef> = {
         <div className="text-xs max-w-[220px]">
           <span className="block text-slate-700">Alasan: {p.alasan}</span>
           <span className="block text-slate-400">
-            Sisa waktu produksi: {p.sisa_menit_saat_ini === null ? '-' : fmtDurasi(p.sisa_menit_saat_ini)}
+            Sisa waktu produksi: {p.sisa_menit_saat_ini === null ? '-' : fmtSisaProduksi(p.sisa_menit_saat_ini)}
           </span>
         </div>
       );

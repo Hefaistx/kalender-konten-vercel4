@@ -16,6 +16,7 @@ import {
   unggahBatas,
   wibDateStr,
 } from './sla';
+import { sisaProduksiSaatDisetujui } from './pause';
 
 export type Jenis = 'Video Reel' | 'Desain Grafis';
 export type Bobot = 'major' | 'minor';
@@ -519,7 +520,7 @@ export function buildDemoSeed(realNow: Date): DemoSeed {
       const hmAt = p.hm ? at(p.hm) : null;
       const mgrAt = p.mgr ? at(p.mgr) : null;
       const resumeAt = p.resume ? at(p.resume) : null;
-      const sisa = mgrAt ? Math.max(0, Math.ceil((prodBatas.getTime() - mgrAt.getTime()) / 60000)) : null;
+      const sisa = mgrAt ? sisaProduksiSaatDisetujui(prodBatas, mgrAt) : null;
       const keputusan: DemoPause['keputusan'] = [];
       if (hmAt) keputusan.push({ role: 'head_multimedia', by: DEMO_USERS.headMultimedia, at: hmAt, keputusan: 'approve' });
       if (mgrAt) keputusan.push({ role: 'manager_smbd', by: DEMO_USERS.manager, at: mgrAt, keputusan: 'approve' });

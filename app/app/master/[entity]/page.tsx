@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { formatPicLabel } from '@/lib/pic-utils';
 import { unduhExcel } from '@/lib/export-excel';
 import ExportButtons from '../../components/ExportButtons';
+import { useDialog } from '../../components/useDialog';
 
 const ENTITY_LABELS: Record<string, string> = {
   'akun':           'Akun',
@@ -128,6 +129,7 @@ function TabBar({ entity }: { entity: string }) {
 }
 
 function GenericMaster({ entity, label }: { entity: string; label: string }) {
+  const { dialog, konfirmasi } = useDialog();
   const [items, setItems] = useState<Item[]>([]);
   const [newNama, setNewNama] = useState('');
   const [editId, setEditId] = useState<number | null>(null);
@@ -168,13 +170,14 @@ function GenericMaster({ entity, label }: { entity: string; label: string }) {
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Hapus item ini?')) return;
+    if (!(await konfirmasi({ judul: 'Hapus item ini?', pesan: 'Tindakan ini tidak bisa dibatalkan.', tombol: 'Hapus', bahaya: true }))) return;
     await fetch(`/api/master/${entity}/${id}`, { method: 'DELETE' });
     load();
   }
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+      {dialog}
       <div className="flex items-start justify-between gap-3 mb-4">
         <h1 className="text-xl font-bold text-slate-800">Master {label}</h1>
         <ExportButtons onExcel={() => unduhExcel({
@@ -246,6 +249,7 @@ function GenericMaster({ entity, label }: { entity: string; label: string }) {
 }
 
 function JenisKontenMaster() {
+  const { dialog, konfirmasi } = useDialog();
   const [items, setItems] = useState<JenisKontenItem[]>([]);
   const [allPics, setAllPics] = useState<PicItem[]>([]);
   const [newNama, setNewNama] = useState('');
@@ -294,13 +298,14 @@ function JenisKontenMaster() {
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Hapus jenis konten ini?')) return;
+    if (!(await konfirmasi({ judul: 'Hapus jenis konten ini?', pesan: 'Tindakan ini tidak bisa dibatalkan.', tombol: 'Hapus', bahaya: true }))) return;
     await fetch(`/api/master/jenis-konten/${id}`, { method: 'DELETE' });
     load();
   }
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+      {dialog}
       <div className="flex items-start justify-between gap-3 mb-4">
         <h1 className="text-xl font-bold text-slate-800">Master Jenis Konten</h1>
         <ExportButtons onExcel={() => unduhExcel({

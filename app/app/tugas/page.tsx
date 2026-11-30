@@ -178,7 +178,6 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50];
 export default function ApprovalPage() {
   const [list, setList] = useState<KontenItem[]>([]);
   const [pauseList, setPauseList] = useState<PauseApi[]>([]);
-  const [pauseError, setPauseError] = useState('');
   const [reschedList, setReschedList] = useState<RescheduleApi[]>([]);
   const [role, setRole] = useState('');
   const [userId, setUserId] = useState('');
@@ -243,36 +242,6 @@ export default function ApprovalPage() {
       return k ? [{ ...k, reschedule: r }] : [];
     });
   const displayTasks = [...reschedTasks, ...pauseTasks, ...kontenTasks];
-
-  async function keputusanReschedule(reschedId: number, action: 'approve' | 'reject') {
-    let alasan = '';
-    if (action === 'reject') {
-      alasan = window.prompt('Alasan menolak Reschedule (opsional):') ?? '';
-    }
-    setPauseError('');
-    const res = await fetch(`/api/reschedule/${reschedId}/keputusan`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, alasan, user_id: userId }),
-    });
-    if (!res.ok) setPauseError((await res.json()).error ?? 'Gagal menyimpan keputusan');
-    loadData(userId);
-  }
-
-  async function keputusanPause(pauseId: number, action: 'approve' | 'reject') {
-    let alasan = '';
-    if (action === 'reject') {
-      alasan = window.prompt('Alasan menolak Pause (opsional):') ?? '';
-    }
-    setPauseError('');
-    const res = await fetch(`/api/pause/${pauseId}/keputusan`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, alasan, user_id: userId }),
-    });
-    if (!res.ok) setPauseError((await res.json()).error ?? 'Gagal menyimpan keputusan');
-    loadData(userId);
-  }
 
   const filteredTasks = displayTasks.filter(k => {
     const f = appliedFilter;
@@ -345,7 +314,6 @@ export default function ApprovalPage() {
         </p>
       </div>
 
-      {pauseError && <p className="mb-4 text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{pauseError}</p>}
 
       {/* Tab: Tugas Saya / Semua Proses */}
       <div className="flex gap-1.5 mb-5">
@@ -550,22 +518,6 @@ export default function ApprovalPage() {
                     <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
                   )}
                   <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                    {k.reschedule && role === 'manager_smbd' && (
-                      <>
-                        <button onClick={() => keputusanReschedule(k.reschedule!.id, 'approve')}
-                          className="mr-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer">Setujui</button>
-                        <button onClick={() => keputusanReschedule(k.reschedule!.id, 'reject')}
-                          className="mr-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer">Tolak</button>
-                      </>
-                    )}
-                    {k.pause && k.pause.status === pauseStageStatus && (
-                      <>
-                        <button onClick={() => keputusanPause(k.pause!.id, 'approve')}
-                          className="mr-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer">Setujui</button>
-                        <button onClick={() => keputusanPause(k.pause!.id, 'reject')}
-                          className="mr-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer">Tolak</button>
-                      </>
-                    )}
                     <Link
                       href={`/konten/${k.id}`}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"

@@ -19,7 +19,7 @@ import {
   statusTayangKonten,
 } from '@/lib/sla';
 import { TahapDb, getPicOptions, getTahapRows } from '@/lib/sla-db';
-import { notifikasiPause, pausePerPic } from '@/lib/pause';
+import { notifikasiPause, pausePerPic, waktuAcuanSla } from '@/lib/pause';
 import { getPauseRows, getSegmenPause } from '@/lib/pause-db';
 import { notifikasiReschedule } from '@/lib/reschedule';
 import { getRescheduleRows } from '@/lib/reschedule-db';
@@ -38,6 +38,7 @@ type KontenLoaded = {
   kelebihan_tayang_menit: number | null;
   perlu_plot_ulang: boolean;
   sedang_pause: boolean;
+  dijeda_sejak: Date | null;
   pics: string[];
   tahap: TahapDb[];
 };
@@ -50,6 +51,8 @@ async function loadKonten(): Promise<KontenLoaded[]> {
     `SELECT k.id, k.judul, k.workflow_status, k.jam_tayang, k.tanggal_tayang::text AS tanggal_tayang,
             k.tanggal_produksi::text AS tanggal_produksi, j.nama AS jenis_konten_nama, b.bobot,
             k.plotted_at, k.current_attempt, k.kelebihan_tayang_menit, k.perlu_plot_ulang, k.sedang_pause,
+            (SELECT p.disetujui_at FROM konten_pause p WHERE p.konten_id = k.id AND p.status = 'disetujui'
+             ORDER BY p.id DESC LIMIT 1) AS dijeda_sejak,
             COALESCE((SELECT ARRAY_AGG(p.nama ORDER BY p.nama) FROM konten_pic kp JOIN master_pic p ON p.id = kp.pic_id
                       WHERE kp.konten_id = k.id), ARRAY[]::text[]) AS pics
      FROM konten k
@@ -74,6 +77,7 @@ async function loadKonten(): Promise<KontenLoaded[]> {
       kelebihan_tayang_menit: (r.kelebihan_tayang_menit as number | null) ?? null,
       perlu_plot_ulang: r.perlu_plot_ulang as boolean,
       sedang_pause: !!r.sedang_pause,
+      dijeda_sejak: r.sedang_pause && r.dijeda_sejak ? new Date(r.dijeda_sejak as string) : null,
       pics: (r.pics as string[]) ?? [],
       tahap: r.plotted_at ? await getTahapRows(r.id as number) : [],
     });
@@ -100,7 +104,7 @@ export type TerlambatItem = {
   tahap: TahapKode; label: string; attempt: number; over_menit: number; berjalan: false;
 };
 
-export type TahapOver = { tahap: TahapKode; label: string; attempt: number; over_menit: number; berjalan: boolean };
+export type TahapOver = { tahap: TahapKode; label: string; attempt: number; over_menit: number; berjalan: boolean; dijeda?: boolean };
 
 export type TahapView = {
   tahap: TahapKode;
@@ -215,9 +219,11 @@ function tahapOverOf(k: KontenLoaded, now: Date): TahapOver[] {
   for (const t of k.tahap) {
     if (t.selesai_at) {
       if (t.hasil === 'over' && (t.over_menit ?? 0) > 0) out.push({ tahap: t.tahap, label: TAHAP_LABEL[t.tahap], attempt: t.attempt, over_menit: t.over_menit ?? 0, berjalan: false });
-    } else if (t.tersedia_at && t.batas_at && now > t.batas_at && !(k.sedang_pause && (t.tahap === 'produksi' || t.tahap === 'revisi'))) {
-      // konten yang sedang dijeda (Pause) tidak dihitung Over pada produksi/revisi
-      out.push({ tahap: t.tahap, label: TAHAP_LABEL[t.tahap], attempt: t.attempt, over_menit: Math.ceil(diffMinutes(now, t.batas_at)), berjalan: true });
+    } else if (t.tersedia_at && t.batas_at) {
+      const acuan = waktuAcuanSla(t.tahap, now, k.dijeda_sejak);
+      if (acuan > t.batas_at) {
+        out.push({ tahap: t.tahap, label: TAHAP_LABEL[t.tahap], attempt: t.attempt, over_menit: Math.ceil(diffMinutes(acuan, t.batas_at)), berjalan: true, dijeda: acuan !== now });
+      }
     }
   }
   return out;
@@ -384,7 +390,7 @@ export async function buildMonitoringDetail(now: Date, jenis: DetailJenis, nama:
     const mulai = t.mulai_at ?? t.tersedia_at;
     let hasil: DetailRow['hasil'];
     if (selesai) hasil = t.hasil === 'over' ? 'over' : 'on_time';
-    else if (t.tersedia_at && t.batas_at && now > t.batas_at) hasil = 'melewati';
+    else if (t.tersedia_at && t.batas_at && waktuAcuanSla(t.tahap, now, k.dijeda_sejak) > t.batas_at) hasil = 'melewati';
     else hasil = t.tersedia_at ? 'berjalan' : 'belum';
     const awalUnggah = t.tahap === 'unggah' && t.tersedia_at ? unggahMulai(t.tersedia_at, t.rencana_mulai) : null;
     const awalAppr = APPROVAL_TAHAP.includes(t.tahap) ? awalApproval(t) : null;
@@ -635,16 +641,17 @@ export async function buildTimeline(dateStr: string, now: Date) {
       const mulai = rencana ? t.rencana_mulai : t.tersedia_at;
       const selesai = rencana ? t.rencana_selesai : t.batas_at;
       if (!mulai || !selesai || selesai <= hariMulai || mulai >= hariSelesai) continue;
+      const acuan = waktuAcuanSla(t.tahap, now, k.dijeda_sejak);
       const block: TimelineBlock = {
         konten_id: k.id, judul: k.judul, tahap: t.tahap, attempt: t.attempt, mulai, selesai,
         state: t.selesai_at ? 'selesai' : t.tersedia_at && t.tersedia_at <= now ? 'berjalan' : 'rencana',
         bentrok: false,
         over_menit: t.selesai_at
           ? (t.hasil === 'over' ? t.over_menit ?? 0 : 0)
-          : t.tersedia_at && t.batas_at && now > t.batas_at ? Math.ceil(diffMinutes(now, t.batas_at)) : 0,
+          : t.tersedia_at && t.batas_at && acuan > t.batas_at ? Math.ceil(diffMinutes(acuan, t.batas_at)) : 0,
         akhir_aktual: null,
       };
-      if (block.over_menit > 0) block.akhir_aktual = t.selesai_at ?? now;
+      if (block.over_menit > 0) block.akhir_aktual = t.selesai_at ?? acuan;
       if (t.tahap === 'produksi' || t.tahap === 'revisi') {
         for (const pic of k.pics) lane(`pic:${pic}`, pic, 'pic').blocks.push({ ...block });
       } else if (t.tahap === 'unggah') {
