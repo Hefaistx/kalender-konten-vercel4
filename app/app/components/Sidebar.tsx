@@ -136,12 +136,12 @@ export default function Sidebar() {
   const inKalender = kalenderItems.some(i => i.active);
   const kalenderOpen = kalenderManual ?? inKalender;
 
-  // Menu Master: sub menu Setting Akun (semua user) dan Master Waktu Approval (Head dan Manager BDSM)
+  // Menu Master (hanya Head dan Manager BDSM): sub menu Setting Akun dan Master Waktu Approval
   const inSla = pathname.startsWith('/master/sla');
   const inMaster = pathname.startsWith('/master');
   const masterItems = [
     { label: 'Setting Akun', href: '/master/akun', active: inMaster && !inSla },
-    ...(isApprover ? [{ label: 'Master Waktu Approval', href: '/master/sla/waktu-tahapan', active: inSla }] : []),
+    { label: 'Master Waktu Approval', href: '/master/sla/waktu-tahapan', active: inSla },
   ];
   const masterOpen = masterManual ?? inMaster;
 
@@ -172,14 +172,16 @@ export default function Sidebar() {
 
       {/* Nav */}
       <nav className="flex-1 py-5 overflow-y-auto">
-        <MenuInduk
-          label="Master"
-          icon={<path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />}
-          open={masterOpen}
-          aktif={inMaster}
-          onToggle={() => setMasterManual(!masterOpen)}
-          items={masterItems}
-        />
+        {isApprover && (
+          <MenuInduk
+            label="Master"
+            icon={<path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />}
+            open={masterOpen}
+            aktif={inMaster}
+            onToggle={() => setMasterManual(!masterOpen)}
+            items={masterItems}
+          />
+        )}
 
         <MenuInduk
           label="Kalender Konten"
