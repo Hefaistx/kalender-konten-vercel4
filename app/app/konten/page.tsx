@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import StatusBadge from '../components/StatusBadge';
+import StatusBadge, { BADGE_DASAR } from '../components/StatusBadge';
 import { TAHAP_LABEL, TahapKode, diffMinutes, fmtDurasi, fmtJam, peringatanMulaiAwal, unggahMulai, wibDateStr } from '@/lib/sla';
 import { useClockRefresh } from '@/lib/use-clock-refresh';
 import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
@@ -952,12 +952,12 @@ export default function KontenPage() {
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasi(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
                 <td className="px-4 py-3.5">
-                  <StatusBadge status={k.workflow_status} />
-                  {k.sedang_pause && (
-                    <span className="flex w-fit mt-1 px-2 py-0.5 rounded text-xs font-semibold bg-orange-100 text-orange-700">Dijeda</span>
-                  )}
-                  {k.pause_terbuka && <span className="block mt-1 text-xs text-amber-700">Pause menunggu persetujuan</span>}
-                  {k.reschedule_terbuka && <span className="block mt-1 text-xs text-violet-700">Reschedule menunggu persetujuan</span>}
+                  <div className="flex flex-col items-start gap-1">
+                    <StatusBadge status={k.workflow_status} detail />
+                    {k.sedang_pause && <span className={`${BADGE_DASAR} bg-orange-500 text-white`}>Dijeda</span>}
+                    {k.pause_terbuka && <span className="text-xs text-amber-700 whitespace-nowrap">Pause menunggu persetujuan</span>}
+                    {k.reschedule_terbuka && <span className="text-xs text-violet-700 whitespace-nowrap">Reschedule menunggu persetujuan</span>}
+                  </div>
                 </td>
                 <td className="px-4 py-3.5">
                   {statusSlaMap[k.id] ? <StatusTayangChip chip={statusSlaMap[k.id]} /> : <span className="text-slate-400">-</span>}

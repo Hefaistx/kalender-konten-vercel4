@@ -515,7 +515,7 @@ export default function ApprovalPage() {
                   </td>
                   <td className="px-4 py-3.5 text-slate-600"><RequestDetails type={jenisBaris(k)} item={k.pause ?? k.reschedule ?? k} /></td>
                   {approvalTab === 'semua-proses' && (
-                    <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
+                    <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} detail /></td>
                   )}
                   <td className="px-4 py-3.5 text-right whitespace-nowrap">
                     <Link
