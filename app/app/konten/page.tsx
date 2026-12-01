@@ -844,9 +844,10 @@ export default function KontenPage() {
       )}
 
       {/* Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto" id="konten-table">
+      {/* Tabel digulir di dalam kotaknya sendiri supaya header bisa dibekukan tanpa menghilangkan gulir samping */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-auto max-h-[calc(100vh-8rem)] print:max-h-none print:overflow-visible" id="konten-table">
         <table className="w-full text-sm">
-          <thead>
+          <thead className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-slate-50 [&_th]:shadow-[inset_0_-1px_0_#e2e8f0] print:[&_th]:static">
             <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-left">
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider w-8">No.</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider w-14">ID</th>
