@@ -1,7 +1,0 @@
-{
-  "database": "dolt",
-  "backend": "dolt",
-  "dolt_mode": "embedded",
-  "dolt_database": "kalender_konten_vercel4",
-  "project_id": "0db14438-8ec8-4c72-8808-6ed87b9c6348"
-}

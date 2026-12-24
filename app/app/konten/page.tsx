@@ -2,20 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import StatusBadge, { BADGE_DASAR } from '../components/StatusBadge';
-import { TAHAP_LABEL, TahapKode, diffMinutes, fmtDurasi, fmtJam, peringatanMulaiAwal, unggahMulai, wibDateStr } from '@/lib/sla';
-import { useClockRefresh } from '@/lib/use-clock-refresh';
-import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
-import { wibDayAsLocal } from '@/lib/sim-now';
-import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_ROLES, isPicOf, splitPicNames, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
-import ExportButtons from '../components/ExportButtons';
-import PauseModal from '../components/PauseModal';
-import { useDialog } from '../components/useDialog';
-import RescheduleForm from './[id]/reschedule-form';
-import { tampilAjukanPause, tampilAjukanReschedule, tampilResume } from '@/lib/konten-aksi';
-import { unduhExcel } from '@/lib/export-excel';
-import { KONTEN_EXPORT_HEAD, buildKontenExportRows, buildLokasi, buildPlatformStr, formatDateDMY, formatKontenId, jamMulaiApprovalManager } from '@/lib/konten-export';
-import { StatusTayangChip, type Tayang } from '../components/StatusTayang';
+import StatusBadge from '../components/StatusBadge';
+import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, canDeleteKonten, canCancelKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
 type Konten = {
@@ -23,20 +11,7 @@ type Konten = {
   judul: string;
   tanggal_tayang: string;
   tanggal_produksi: string | null;
-  plotted_at: string | null;
-  kategori?: string;
-  sedang_pause?: boolean;
-  pause_terbuka?: boolean;
-  pause_sisa_menit?: number | null; // sisa waktu yang dibekukan selama konten dijeda
-  reschedule_terbuka?: boolean;
-  bobot: string | null;
-  produksi_durasi_menit: number | null;
-  produksi_rencana: { rencana_mulai: string | null; rencana_selesai: string | null } | null;
-  tahap_aktif: { tahap: string; attempt: number; tersedia_at: string; batas_at: string | null; durasi_menit: number; rencana_mulai: string | null } | null;
-  jam_tayang: string | null;
-  jam_manager: string | null;
-  perlu_plot_ulang: boolean | null;
-  workflow_status: string;
+  workflow_status: string; created_by: number | null;
   pic_name: string | null;
   platform_nama: string | null;
   platform_id: number;
@@ -56,31 +31,21 @@ type Konten = {
 
 type Platform = { id: number; nama: string };
 
+import CancelModal from '../components/CancelModal';
+import { toast } from '../components/Toast';
+import { STATUSES, STATUS_LABELS, USERS, USER_ROLES, CREATOR_ROLES, PENDING_IDE, REJECTED_IDE, PENDING_HASIL, REJECTED_HASIL } from '@/lib/workflow';
+// Beberapa key internal berbagi satu label ("Pending Approval" / "Rejected").
+const STATUS_COLUMNS = STATUSES.filter((s, i) => STATUSES.findIndex(x => x.label === s.label) === i);
 const STATUS_OPTIONS = [
   { value: '', label: 'Semua Status' },
-  { value: 'belum_ada_jam_tayang', label: 'Belum Ada Jam Tayang' },
-  { value: 'menunggu_plotting', label: 'Menunggu Plotting' },
-  { value: 'to_do', label: 'To-Do' },
-  { value: 'on_progress', label: 'On Progress' },
-  { value: 'pending_head_multimedia', label: 'Pending Head Multimedia' },
-  { value: 'rejected_head_multimedia', label: 'Rejected - Head Multimedia' },
-  { value: 'pending_head_dm', label: 'Pending Head Digital Marketing' },
-  { value: 'rejected_head_dm', label: 'Rejected - Head Digital Marketing' },
-  { value: 'pending_manager_smbd', label: 'Pending Manager BDSM' },
-  { value: 'rejected_manager_smbd', label: 'Rejected - Manager BDSM' },
-  { value: 'waiting_publish', label: 'Waiting Publish' },
-  { value: 'done', label: 'Done' },
-  { value: 'cancelled', label: 'Cancelled' },
-  { value: 'taken_down', label: 'Taken Down' },
+  ...STATUS_COLUMNS.map(s => ({ value: s.label, label: s.label })),
 ];
 
-const REJECTED_STATUSES = ['rejected_head_multimedia', 'rejected_head_dm', 'rejected_manager_smbd'];
-const PENDING_APPROVAL_STATUSES = ['pending_head_multimedia', 'pending_head_dm', 'pending_manager_smbd'];
+const REJECTED_STATUSES = [...REJECTED_IDE, ...REJECTED_HASIL];
+const PENDING_APPROVAL_STATUSES = [...PENDING_IDE, ...PENDING_HASIL];
 
 const STATUS_TABS = [
   { value: '', label: 'Semua' },
-  { value: 'belum_ada_jam_tayang', label: 'Belum Ada Jam Tayang' },
-  { value: 'menunggu_plotting', label: 'Menunggu Plotting' },
   { value: 'to_do', label: 'To-Do' },
   { value: 'on_progress', label: 'On-Progress' },
   { value: 'pending_approval_all', label: 'Pending Approval' },
@@ -96,14 +61,77 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50];
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent';
 
+
 const PIC_FILTER_OPTIONS = Object.keys(PIC_JABATAN);
 
-const BULAN_NAMES_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+function formatKontenId(k: { id: number; jenis_konten_nama?: string | null; tanggal_tayang?: string | null }): string {
+  const words = (k.jenis_konten_nama ?? '').trim().split(/\s+/).filter(Boolean);
+  const initials = words.length >= 2
+    ? words.map(w => w[0]).join('').toUpperCase().slice(0, 4)
+    : words.length === 1 ? words[0].slice(0, 3).toUpperCase()
+    : 'KNT';
+  const dt = k.tanggal_tayang ?? '';
+  const mmyyyy = dt.length >= 10 ? dt.slice(5, 7) + dt.slice(0, 4) : '000000';
+  const CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const s = k.id;
+  const rand = CHARS[s % 36] + CHARS[Math.floor(s / 36) % 36] + CHARS[Math.floor(s / 1296) % 36];
+  return `${initials}-${mmyyyy}-${rand}`;
+}
+
+function formatDateDMY(dateStr: string | null | undefined): string {
+  if (!dateStr) return '-';
+  const d = new Date(dateStr);
+  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+}
 
 function toLocalDateStr(dateStr: string | null | undefined): string {
   if (!dateStr) return '';
   const d = new Date(dateStr);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function buildLokasi(tipe: string | null, kota: string | null, properti: string | null): string {
+  if (!tipe) return '-';
+  if (tipe === 'global') return 'Global';
+  if (tipe === 'kota') return kota ?? 'Kota';
+  if (tipe === 'segmented') return properti ?? (kota ? kota : 'Segmented');
+  if (tipe === 'lokasi') return properti ?? 'Lokasi';
+  return tipe;
+}
+
+function buildPlatformStr(platform: string | null, tipe: string | null): string {
+  if (!platform) return '-';
+  const label = !tipe ? null
+    : tipe === 'global' ? 'Global'
+    : tipe === 'kota' ? 'Kota'
+    : tipe === 'lokasi' ? 'Lokasi'
+    : tipe === 'segmented' ? 'Segmented'
+    : null;
+  if (!label) return platform;
+  return platform.split(', ').map(p => `${p} - ${label}`).join(', ');
+}
+
+const EXCEL_HEADERS = [
+  'NO', 'ID', 'TGL PRODUKSI', 'TGL TAYANG', 'AKUN', 'LOKASI', 'PLATFORM',
+  'JENIS KONTEN', 'KONTEN', 'PIC', 'TARGET INSIGHT', 'MATERI', 'STATUS', 'LINK KONTEN',
+];
+
+const SUMMARY_STATUS_KEYS = STATUS_COLUMNS;
+
+const EXPORTER_NAMES: Record<string, string> = Object.fromEntries(USERS.map(u => [String(u.id), `${u.name} - ${u.label}`]));
+
+const HARI_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const BULAN_NAMES_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+function formatDateIdFull(d: Date): string {
+  const hari = HARI_NAMES[d.getDay()];
+  const tgl = String(d.getDate()).padStart(2, '0');
+  const bln = BULAN_NAMES_FULL[d.getMonth()];
+  const thn = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hari}, ${tgl} ${bln} ${thn}, ${hh}:${mm}:${ss}`;
 }
 
 function ChevronDown() {
@@ -114,6 +142,29 @@ function ChevronDown() {
   );
 }
 
+function buildSummaryData(rows: Konten[], jenisKontenList: string[], akunList: string[]) {
+  const jkKeys = jenisKontenList.length > 0
+    ? jenisKontenList
+    : [...new Set(rows.map(r => r.jenis_konten_nama ?? '—'))].sort();
+  const platformKeys = [...new Set(rows.map(r => r.platform_nama).filter((v): v is string => !!v))].sort();
+  const kontenKeys = [...new Set(rows.map(r => r.tipe_konten_nama).filter((v): v is string => !!v))].sort();
+  const picKeys = [...new Set(rows.map(r => r.pic_name).filter((v): v is string => !!v))].sort();
+
+  const summaryRows = akunList.map(akun => {
+    const akunRows = rows.filter(r => r.akun_nama === akun);
+    return {
+      akun,
+      jkCounts: jkKeys.map(jk => akunRows.filter(r => r.jenis_konten_nama === jk).length),
+      statusCounts: SUMMARY_STATUS_KEYS.map(s => akunRows.filter(r => STATUS_LABELS[r.workflow_status] === s.label).length),
+      platformCounts: platformKeys.map(p => akunRows.filter(r => r.platform_nama === p).length),
+      kontenCounts: kontenKeys.map(k => akunRows.filter(r => r.tipe_konten_nama === k).length),
+      picCounts: picKeys.map(p => akunRows.filter(r => r.pic_name === p).length),
+      total: akunRows.length,
+    };
+  });
+  return { rows: summaryRows, jkKeys, platformKeys, kontenKeys, picKeys };
+}
+
 function DateRangePicker({
   dari, sampai,
   onDariChange, onSampaiChange,
@@ -121,7 +172,7 @@ function DateRangePicker({
   dari: string; sampai: string;
   onDariChange: (v: string) => void; onSampaiChange: (v: string) => void;
 }) {
-  const now = wibDayAsLocal(useSimNowOr());
+  const now = new Date();
   const [open, setOpen] = useState(false);
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
@@ -163,7 +214,7 @@ function DateRangePicker({
     const isEnd = ds === sampai;
     const rangeEnd = sampai || (selecting && hovered && hovered >= dari ? hovered : null);
     const inRange = !!(dari && rangeEnd && ds > dari && ds < rangeEnd);
-    const isToday = ds === `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const isToday = ds === now.toISOString().slice(0, 10);
 
     if (isStart || isEnd) return 'bg-blue-600 text-white rounded-full font-bold z-10';
     if (inRange) return 'bg-blue-100 text-blue-800';
@@ -178,16 +229,11 @@ function DateRangePicker({
     ? `${dari ? formatDateDMY(dari) : '?'} — ${sampai ? formatDateDMY(sampai) : '...'}`
     : null;
 
-  function toggleOpen() {
-    if (!open) { setViewYear(now.getFullYear()); setViewMonth(now.getMonth()); }
-    setOpen(o => !o);
-  }
-
   return (
     <div ref={ref} className="relative">
       <button
         type="button"
-        onClick={toggleOpen}
+        onClick={() => setOpen(o => !o)}
         className={`w-full border rounded-lg px-3 py-2 text-sm bg-white text-left flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors ${
           open ? 'border-blue-500' : 'border-slate-300 hover:border-slate-400'
         }`}
@@ -253,20 +299,219 @@ function DateRangePicker({
 }
 
 type FilterState = {
-  status: string; platform: string; jamTayang: string; plotting: string;
+  status: string; platform: string;
   tanggalDari: string; tanggalSampai: string;
   akun: string; jenisKonten: string; pic: string;
   targetInsight: string; materi: string; lokasi: LokasiFilterState;
 };
 const EMPTY_FILTER: FilterState = {
-  status: '', platform: '', jamTayang: '', plotting: '', tanggalDari: '', tanggalSampai: '',
+  status: '', platform: '', tanggalDari: '', tanggalSampai: '',
   akun: '', jenisKonten: '', pic: '', targetInsight: '', materi: '',
   lokasi: EMPTY_LOKASI_FILTER,
 };
 
+async function exportToExcel(rows: Konten[], exporterName: string, jenisKontenList: string[], akunList: string[]) {
+  const XLSX = await import('xlsx-js-style');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ws: Record<string, any> = {};
+  const NUM_COLS = EXCEL_HEADERS.length;
+
+  const hdrBg = 'BDD7EE';
+  const darkBlue = '1C3972';
+  const thin = (rgb: string) => ({ style: 'thin', color: { rgb } });
+  const border = () => ({ top: thin('D0D8E8'), bottom: thin('D0D8E8'), left: thin('D0D8E8'), right: thin('D0D8E8') });
+  const boldBorder = () => ({ top: thin('1C3972'), bottom: thin('1C3972'), left: thin('1C3972'), right: thin('1C3972') });
+
+  // --- Header row ---
+  EXCEL_HEADERS.forEach((h, c) => {
+    ws[XLSX.utils.encode_cell({ r: 0, c })] = {
+      v: h,
+      s: {
+        font: { bold: true, sz: 10, color: { rgb: darkBlue }, name: 'Calibri' },
+        fill: { fgColor: { rgb: hdrBg }, patternType: 'solid' },
+        alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+        border: boldBorder(),
+      },
+    };
+  });
+
+  // --- Data rows with alternating empty rows ---
+  rows.forEach((k, ri) => {
+    const r = 1 + ri * 2;
+    const rowData = [
+      ri + 1,
+      formatKontenId(k),
+      formatDateDMY(k.tanggal_produksi),
+      formatDateDMY(k.tanggal_tayang),
+      k.akun_nama ?? '-',
+      buildLokasi(k.tipe_lokasi, k.lokasi_kota, k.properti_nama),
+      buildPlatformStr(k.platform_nama, k.tipe_lokasi),
+      k.jenis_konten_nama ?? '-',
+      k.tipe_konten_nama ?? '-',
+      formatPicLabel(k.pic_name),
+      k.target_insight_nama ?? '-',
+      k.materi ?? '-',
+      STATUS_LABELS[k.workflow_status] ?? k.workflow_status,
+      k.link_konten ?? '-',
+    ];
+    rowData.forEach((val, c) => {
+      ws[XLSX.utils.encode_cell({ r, c })] = {
+        v: val,
+        s: {
+          font: { sz: 10, name: 'Calibri' },
+          alignment: { horizontal: 'left', vertical: 'center', wrapText: true },
+          border: border(),
+        },
+      };
+    });
+    // empty row after each data row
+  });
+
+  // --- Summary table: No | Jenis Konten | [Akun: DP | DJ] | [Status...] | Total ---
+  const dataEnd = rows.length > 0 ? 1 + (rows.length - 1) * 2 : 0;
+  const sumStart = dataEnd + 3;
+
+  const { rows: summaryRows, jkKeys, platformKeys, kontenKeys, picKeys } = buildSummaryData(rows, jenisKontenList, akunList);
+  const nJK = jkKeys.length;
+  const nStatus = SUMMARY_STATUS_KEYS.length;
+  const nPlatform = platformKeys.length;
+  const nKonten = kontenKeys.length;
+  const nPIC = picKeys.length;
+  const colJKStart = 2;
+  const colStatusStart = 2 + nJK;
+  const colPlatformStart = 2 + nJK + nStatus;
+  const colKontenStart = 2 + nJK + nStatus + nPlatform;
+  const colPICStart = 2 + nJK + nStatus + nPlatform + nKonten;
+  const colTotal = 2 + nJK + nStatus + nPlatform + nKonten + nPIC;
+  const sumCols = colTotal + 1;
+
+  const grpHdrStyle = {
+    font: { bold: true, sz: 9, color: { rgb: 'FFFFFF' }, name: 'Calibri' },
+    fill: { fgColor: { rgb: darkBlue }, patternType: 'solid' },
+    alignment: { horizontal: 'center', vertical: 'center' },
+    border: boldBorder(),
+  };
+  const subHdrStyle = {
+    font: { bold: true, sz: 9, color: { rgb: 'FFFFFF' }, name: 'Calibri' },
+    fill: { fgColor: { rgb: '2E5FA3' }, patternType: 'solid' },
+    alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+    border: boldBorder(),
+  };
+
+  // Row 0: title
+  ws[XLSX.utils.encode_cell({ r: sumStart, c: 0 })] = {
+    v: 'SUMMARY KONTEN',
+    s: {
+      font: { bold: true, sz: 11, color: { rgb: 'FFFFFF' }, name: 'Calibri' },
+      fill: { fgColor: { rgb: darkBlue }, patternType: 'solid' },
+      alignment: { horizontal: 'center', vertical: 'center' },
+    },
+  };
+  for (let c = 1; c < sumCols; c++) {
+    ws[XLSX.utils.encode_cell({ r: sumStart, c })] = {
+      v: '', s: { fill: { fgColor: { rgb: darkBlue }, patternType: 'solid' } },
+    };
+  }
+
+  // Row 1: Group headers
+  const grpHeaders = [
+    'NO', 'AKUN',
+    'JENIS KONTEN', ...Array(Math.max(0, nJK - 1)).fill(''),
+    'STATUS', ...Array(Math.max(0, nStatus - 1)).fill(''),
+    ...(nPlatform > 0 ? ['PLATFORM', ...Array(nPlatform - 1).fill('')] : []),
+    ...(nKonten > 0 ? ['TIPE KONTEN', ...Array(nKonten - 1).fill('')] : []),
+    ...(nPIC > 0 ? ['PIC', ...Array(nPIC - 1).fill('')] : []),
+    'TOTAL',
+  ];
+  grpHeaders.forEach((v, c) => {
+    ws[XLSX.utils.encode_cell({ r: sumStart + 1, c })] = { v, s: grpHdrStyle };
+  });
+
+  // Row 2: Sub-headers
+  const subHeaders = [
+    'NO', 'AKUN',
+    ...jkKeys,
+    ...SUMMARY_STATUS_KEYS.map(s => s.label),
+    ...platformKeys,
+    ...kontenKeys,
+    ...picKeys.map(p => formatPicLabel(p)),
+    'TOTAL',
+  ];
+  subHeaders.forEach((h, c) => {
+    ws[XLSX.utils.encode_cell({ r: sumStart + 2, c })] = { v: h, s: subHdrStyle };
+  });
+
+  // Data rows — one per Akun
+  summaryRows.forEach(({ akun, jkCounts, statusCounts, platformCounts, kontenCounts, picCounts, total }, ri) => {
+    const r = sumStart + 3 + ri;
+    const rowData = [ri + 1, akun, ...jkCounts, ...statusCounts, ...platformCounts, ...kontenCounts, ...picCounts, total];
+    rowData.forEach((val, c) => {
+      ws[XLSX.utils.encode_cell({ r, c })] = {
+        v: val,
+        s: { font: { sz: 9, name: 'Calibri' }, alignment: { horizontal: c < 2 ? 'left' : 'center', vertical: 'center' }, border: border() },
+      };
+    });
+  });
+
+  // Total row
+  const sumTotalRow = sumStart + 3 + summaryRows.length;
+  const jkTotals = jkKeys.map((_, ji) => summaryRows.reduce((acc, r) => acc + r.jkCounts[ji], 0));
+  const statusTotals = SUMMARY_STATUS_KEYS.map((_, si) => summaryRows.reduce((acc, r) => acc + r.statusCounts[si], 0));
+  const platformTotals = platformKeys.map((_, pi) => summaryRows.reduce((acc, r) => acc + r.platformCounts[pi], 0));
+  const kontenTotals = kontenKeys.map((_, ki) => summaryRows.reduce((acc, r) => acc + r.kontenCounts[ki], 0));
+  const picTotals = picKeys.map((_, pi) => summaryRows.reduce((acc, r) => acc + r.picCounts[pi], 0));
+  const grandTotal = summaryRows.reduce((acc, r) => acc + r.total, 0);
+  ['', 'TOTAL', ...jkTotals, ...statusTotals, ...platformTotals, ...kontenTotals, ...picTotals, grandTotal].forEach((val, c) => {
+    ws[XLSX.utils.encode_cell({ r: sumTotalRow, c })] = {
+      v: val,
+      s: { font: { bold: true, sz: 9, name: 'Calibri' }, fill: { fgColor: { rgb: 'BDD7EE' }, patternType: 'solid' }, alignment: { horizontal: c < 2 ? 'left' : 'center', vertical: 'center' }, border: boldBorder() },
+    };
+  });
+
+  // Meta rows
+  const now = new Date();
+  const metaRow = sumTotalRow + 2;
+  ws[XLSX.utils.encode_cell({ r: metaRow, c: 0 })] = {
+    v: `Exported by : ${exporterName}`,
+    s: { font: { italic: true, sz: 9, color: { rgb: '2E7D32' }, name: 'Calibri' } },
+  };
+  ws[XLSX.utils.encode_cell({ r: metaRow + 1, c: 0 })] = {
+    v: `Generated on : ${formatDateIdFull(now)}`,
+    s: { font: { italic: true, sz: 9, color: { rgb: '1565C0' }, name: 'Calibri' } },
+  };
+
+  const lastRow = metaRow + 1;
+  const lastCol = Math.max(NUM_COLS, sumCols) - 1;
+  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: lastCol } });
+  ws['!merges'] = [
+    { s: { r: sumStart, c: 0 }, e: { r: sumStart, c: sumCols - 1 } },
+    { s: { r: sumStart + 1, c: 0 }, e: { r: sumStart + 2, c: 0 } },
+    { s: { r: sumStart + 1, c: 1 }, e: { r: sumStart + 2, c: 1 } },
+    { s: { r: sumStart + 1, c: colTotal }, e: { r: sumStart + 2, c: colTotal } },
+    ...(nJK > 1 ? [{ s: { r: sumStart + 1, c: colJKStart }, e: { r: sumStart + 1, c: colJKStart + nJK - 1 } }] : []),
+    ...(nStatus > 1 ? [{ s: { r: sumStart + 1, c: colStatusStart }, e: { r: sumStart + 1, c: colStatusStart + nStatus - 1 } }] : []),
+    ...(nPlatform > 1 ? [{ s: { r: sumStart + 1, c: colPlatformStart }, e: { r: sumStart + 1, c: colPlatformStart + nPlatform - 1 } }] : []),
+    ...(nKonten > 1 ? [{ s: { r: sumStart + 1, c: colKontenStart }, e: { r: sumStart + 1, c: colKontenStart + nKonten - 1 } }] : []),
+    ...(nPIC > 1 ? [{ s: { r: sumStart + 1, c: colPICStart }, e: { r: sumStart + 1, c: colPICStart + nPIC - 1 } }] : []),
+  ];
+  ws['!cols'] = [
+    { wch: 5 }, { wch: 7 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 22 },
+    { wch: 18 }, { wch: 14 }, { wch: 13 }, { wch: 20 }, { wch: 14 }, { wch: 28 },
+    { wch: 16 }, { wch: 35 },
+  ];
+  ws['!rows'] = [{ hpt: 24 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Konten');
+
+  const d = now;
+  const fn = `KalenderKonten_${String(d.getDate()).padStart(2, '0')}${BULAN_NAMES_FULL[d.getMonth()]}${d.getFullYear()}_${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}.xlsx`;
+  XLSX.writeFile(wb, fn);
+}
+
+
 export default function KontenPage() {
   const [list, setList] = useState<Konten[]>([]);
-  const [statusSlaMap, setStatusSlaMap] = useState<Record<number, Tayang>>({});
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [allJenisKonten, setAllJenisKonten] = useState<string[]>([]);
   const [allAkun, setAllAkun] = useState<string[]>([]);
@@ -283,7 +528,7 @@ export default function KontenPage() {
 
   // Action states
   const [mulaiLoading, setMulaiLoading] = useState<Set<number>>(new Set());
-  const [cancelLoading, setCancelLoading] = useState<Set<number>>(new Set());
+  const [cancelTarget, setCancelTarget] = useState<{ id: number; ide: boolean } | null>(null);
   const [takedownLoading, setTakedownLoading] = useState<Set<number>>(new Set());
   const [uploadModal, setUploadModal] = useState<{ id: number; tipe: 'sosmed' } | null>(null);
   const [uploadLinks, setUploadLinks] = useState<Record<number, string>>({});
@@ -295,31 +540,15 @@ export default function KontenPage() {
   const [submitLinkLoading, setSubmitLinkLoading] = useState(false);
   const [submitLinkError, setSubmitLinkError] = useState('');
 
-  const [pauseModal, setPauseModal] = useState<{ id: number; judul: string } | null>(null);
-  const [reschedId, setReschedId] = useState<number | null>(null);
-  const { dialog, konfirmasi, info } = useDialog();
-  const [resumeLoading, setResumeLoading] = useState<Set<number>>(new Set());
-
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-
-  const simMs = useSimNow();
-  const nowIso = simMs !== null ? new Date(simMs).toISOString() : '';
 
   function loadList() {
     fetch('/api/konten')
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(data => { if (Array.isArray(data)) setList(data); window.dispatchEvent(new Event('konten-changed')); })
+      .then(data => { if (Array.isArray(data)) setList(data); })
       .catch(err => console.error('loadList failed:', err));
-    // Status SLA memakai hitungan yang sama dengan Monitoring dan Approval
-    fetch('/api/sla/monitoring', { cache: 'no-store' })
-      .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then((m: { konten: { id: number; status_tayang: Tayang }[] }) =>
-        setStatusSlaMap(Object.fromEntries(m.konten.map(x => [x.id, x.status_tayang]))))
-      .catch(err => console.error('Status SLA gagal dimuat:', err));
   }
-
-  useClockRefresh(loadList);
 
   useEffect(() => {
     const id = localStorage.getItem('active_user_id');
@@ -343,52 +572,32 @@ export default function KontenPage() {
   }, []);
 
   async function doDelete(id: number) {
-    if (!(await konfirmasi({ judul: 'Hapus konten ini?', pesan: 'Tindakan ini tidak bisa dibatalkan.', tombol: 'Hapus', bahaya: true }))) return;
-    const res = await fetch(`/api/konten/${id}`, { method: 'DELETE' });
-    if (!res.ok) { void info('Gagal menghapus', 'Gagal menghapus konten. Coba lagi.'); return; }
+    if (!window.confirm('Hapus konten ini?')) return;
+    const res = await fetch(`/api/konten/${id}?user_id=${userId}`, { method: 'DELETE' });
+    if (!res.ok) { window.alert('Gagal menghapus konten. Coba lagi.'); return; }
     loadList();
   }
 
-  async function doMulaiKerjakan(id: number, rencanaMulai?: string | null) {
+  async function doMulaiKerjakan(id: number) {
     if (mulaiLoading.has(id)) return;
-    const peringatan = peringatanMulaiAwal(rencanaMulai, nowIso);
-    if (peringatan && !(await konfirmasi({ judul: 'Mulai Kerjakan', pesan: peringatan, tombol: 'Mulai' }))) return;
     setMulaiLoading(prev => new Set(prev).add(id));
-    const res = await fetch(`/api/konten/${id}/mulai`, {
-      method: 'POST',
+    const res = await fetch(`/api/konten/${id}`, {
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: userId }),
+      body: JSON.stringify({ workflow_status: 'on_progress', user_id: userId }),
     });
     setMulaiLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      void info('Gagal memulai', data.error ?? 'Gagal mengubah status. Coba lagi.');
+      window.alert(data.error ? `Gagal: ${data.error}` : 'Gagal mengubah status. Coba lagi.');
       return;
     }
     loadList();
   }
 
-  async function doResume(id: number) {
-    if (resumeLoading.has(id)) return;
-    setResumeLoading(prev => new Set(prev).add(id));
-    try {
-      const res = await fetch(`/api/konten/${id}/resume`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { void info('Gagal Resume', data.error ?? 'Coba lagi.'); return; }
-      if (data.warnings?.length) void info('Peringatan setelah Resume', data.warnings.join('\n'));
-      loadList();
-    } finally {
-      setResumeLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
-    }
-  }
-
   async function doTakedown(id: number) {
     if (takedownLoading.has(id)) return;
-    if (!(await konfirmasi({ judul: 'Takedown konten ini?', pesan: 'Status akan berubah jadi Taken Down.', tombol: 'Takedown', bahaya: true }))) return;
+    if (!window.confirm('Takedown konten ini? Status akan berubah jadi Taken Down.')) return;
     setTakedownLoading(prev => new Set(prev).add(id));
     try {
       const res = await fetch(`/api/konten/${id}/takedown`, {
@@ -398,33 +607,12 @@ export default function KontenPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        void info('Gagal takedown', data.error ?? 'Gagal takedown konten. Coba lagi.');
+        window.alert(data.error ? `Gagal: ${data.error}` : 'Gagal takedown konten. Coba lagi.');
       } else {
         loadList();
       }
     } finally {
       setTakedownLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
-    }
-  }
-
-  async function doCancel(id: number) {
-    if (cancelLoading.has(id)) return;
-    if (!(await konfirmasi({ judul: 'Batalkan konten ini?', pesan: 'Status akan berubah jadi Cancelled dan tidak bisa diedit.', tombol: 'Batalkan konten', bahaya: true }))) return;
-    setCancelLoading(prev => new Set(prev).add(id));
-    try {
-      const res = await fetch(`/api/konten/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workflow_status: 'cancelled' }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        void info('Gagal membatalkan', data.error ?? 'Gagal membatalkan konten. Coba lagi.');
-      } else {
-        loadList();
-      }
-    } finally {
-      setCancelLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
     }
   }
 
@@ -483,8 +671,6 @@ export default function KontenPage() {
   // Tab counts (from full list, unfiltered)
   const tabCounts: Record<string, number> = {
     '': safeList.length,
-    belum_ada_jam_tayang: safeList.filter(k => k.workflow_status === 'belum_ada_jam_tayang').length,
-    menunggu_plotting: safeList.filter(k => k.workflow_status === 'menunggu_plotting').length,
     to_do: safeList.filter(k => k.workflow_status === 'to_do').length,
     on_progress: safeList.filter(k => k.workflow_status === 'on_progress').length,
     pending_approval_all: safeList.filter(k => PENDING_APPROVAL_STATUSES.includes(k.workflow_status)).length,
@@ -504,16 +690,14 @@ export default function KontenPage() {
     } else if (activeTab !== '') {
       if (k.workflow_status !== activeTab) return false;
     } else {
-      if (f.status && k.workflow_status !== f.status) return false;
+      if (f.status && STATUS_LABELS[k.workflow_status] !== f.status) return false;
     }
     if (f.platform && !k.platform_nama?.split(', ').includes(f.platform)) return false;
-    if (f.jamTayang && (f.jamTayang === 'sudah') !== !!k.jam_tayang) return false;
-    if (f.plotting && (f.plotting === 'sudah') !== !!k.plotted_at) return false;
     if (f.tanggalDari && toLocalDateStr(k.tanggal_tayang) < f.tanggalDari) return false;
     if (f.tanggalSampai && toLocalDateStr(k.tanggal_tayang) > f.tanggalSampai) return false;
     if (f.akun && k.akun_nama !== f.akun) return false;
     if (f.jenisKonten && k.jenis_konten_nama !== f.jenisKonten) return false;
-    if (f.pic && !splitPicNames(k.pic_name).includes(f.pic)) return false;
+    if (f.pic && k.pic_name !== f.pic) return false;
     if (f.targetInsight && !k.target_insight_nama?.split(', ').includes(f.targetInsight)) return false;
     if (f.materi && !k.materi?.toLowerCase().includes(f.materi.toLowerCase())) return false;
     if (f.lokasi.tipe) {
@@ -572,25 +756,9 @@ export default function KontenPage() {
     ? allJenisKonten.map(nama => [nama, countByJenis[nama] ?? 0] as [string, number]).sort((a, b) => b[1] - a[1])
     : Object.entries(countByJenis).sort((a, b) => b[1] - a[1]);
 
-  const sudahJamTayang = safeList.filter(k => !!k.jam_tayang).length;
-  const sudahPlotting = safeList.filter(k => !!k.plotted_at).length;
-
   const totalPages = Math.ceil(filtered.length / pageSize);
   const safePage = Math.min(currentPage, Math.max(1, totalPages));
   const pagedFiltered = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
-
-  const exportKonten = async () => {
-    try {
-      await unduhExcel({
-        judul: 'Daftar Konten',
-        subjudul: `${filtered.length} konten`,
-        head: KONTEN_EXPORT_HEAD,
-        rows: buildKontenExportRows(filtered.map(k => ({ ...k, status_sla: statusSlaMap[k.id] })), simMs),
-        berkas: 'DaftarKonten.xlsx',
-        sheet: 'Konten',
-      });
-    } catch { void info('Gagal export', 'Gagal export Excel. Coba lagi.'); }
-  };
 
   return (
     <div>
@@ -601,21 +769,33 @@ export default function KontenPage() {
           <p className="text-sm text-slate-400 mt-0.5">{filtered.length} konten ditemukan</p>
         </div>
         <div className="flex items-center gap-2">
-          <ExportButtons onExcel={exportKonten} />
-          {role && role !== 'tim_sosmed' && (
+          <button
+            onClick={async () => {
+              const uid = localStorage.getItem('active_user_id') ?? '';
+              try { await exportToExcel(filtered, EXPORTER_NAMES[uid] ?? 'Unknown', allJenisKonten, allAkun); }
+              catch { window.alert('Gagal export Excel. Coba lagi.'); }
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm transition-colors cursor-pointer"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Export Excel
+          </button>
+          {CREATOR_ROLES.includes(role) && (
             <Link href="/konten/new"
-              className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors print:hidden">
+              className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
               </svg>
-              Tambahkan Konten
+              {role === 'tim_multimedia' ? 'Ajukan Ide Konten' : 'Tambahkan Konten'}
             </Link>
           )}
         </div>
       </div>
 
       {/* Status Tabs — paling atas */}
-      <div className="print:hidden flex gap-1.5 mb-4 overflow-x-auto pb-1.5 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-track]:bg-slate-100 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400 [&::-webkit-scrollbar-thumb]:rounded-full">
+      <div className="flex gap-1.5 mb-4 overflow-x-auto pb-1.5 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-track]:bg-slate-100 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400 [&::-webkit-scrollbar-thumb]:rounded-full">
         {STATUS_TABS.map(tab => (
           <button
             key={tab.value}
@@ -635,7 +815,7 @@ export default function KontenPage() {
       </div>
 
       {/* Filter — collapsible */}
-      <div className="print:hidden bg-white border border-slate-200 rounded-xl shadow-sm mb-5">
+      <div className="bg-white border border-slate-200 rounded-xl shadow-sm mb-5">
         <button
           onClick={() => setFilterOpen(o => !o)}
           className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 rounded-xl transition-colors"
@@ -753,32 +933,6 @@ export default function KontenPage() {
                 </div>
               )}
 
-              {/* Jam Tayang: sudah atau belum diset Head Digital Marketing */}
-              <div>
-                <p className="text-xs font-medium text-slate-500 mb-1.5">Jam Tayang</p>
-                <div className="relative">
-                  <select className={selCls} value={pendingFilter.jamTayang} onChange={e => setPendingFilter(f => ({ ...f, jamTayang: e.target.value }))}>
-                    <option value="">Semua</option>
-                    <option value="sudah">Sudah diset</option>
-                    <option value="belum">Belum diset</option>
-                  </select>
-                  <ChevronDown />
-                </div>
-              </div>
-
-              {/* Plotting: sudah atau belum diplot Head Multimedia */}
-              <div>
-                <p className="text-xs font-medium text-slate-500 mb-1.5">Plotting</p>
-                <div className="relative">
-                  <select className={selCls} value={pendingFilter.plotting} onChange={e => setPendingFilter(f => ({ ...f, plotting: e.target.value }))}>
-                    <option value="">Semua</option>
-                    <option value="sudah">Sudah diplotting</option>
-                    <option value="belum">Belum diplotting</option>
-                  </select>
-                  <ChevronDown />
-                </div>
-              </div>
-
               {/* Platform */}
               <div>
                 <p className="text-xs font-medium text-slate-500 mb-1.5">Platform</p>
@@ -814,7 +968,7 @@ export default function KontenPage() {
 
       {/* Summary — di bawah filter */}
       {totalAll > 0 && (
-        <div className="print:hidden mb-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <div className="mb-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
           <p className="text-sm font-semibold text-slate-700 mb-3">Summary:</p>
           <div className="flex flex-wrap gap-3">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-slate-700 text-white font-medium">
@@ -832,22 +986,14 @@ export default function KontenPage() {
                 {jenis} <span className="font-bold text-blue-900">({count})</span>
               </span>
             ))}
-            <span className="w-px bg-slate-200 self-stretch shrink-0" />
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-emerald-50 text-emerald-700 font-medium border border-emerald-100">
-              Sudah set jam tayang <span className="font-bold text-emerald-900">{sudahJamTayang}/{totalAll}</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-violet-50 text-violet-700 font-medium border border-violet-100">
-              Sudah plotting <span className="font-bold text-violet-900">{sudahPlotting}/{totalAll}</span>
-            </span>
           </div>
         </div>
       )}
 
       {/* Table */}
-      {/* Tabel digulir di dalam kotaknya sendiri supaya header bisa dibekukan tanpa menghilangkan gulir samping */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-auto max-h-[calc(100vh-8rem)] print:max-h-none print:overflow-visible" id="konten-table">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto" id="konten-table">
         <table className="w-full text-sm">
-          <thead className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-slate-50 [&_th]:shadow-[inset_0_-1px_0_#e2e8f0] print:[&_th]:static">
+          <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-left">
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider w-8">No.</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider w-14">ID</th>
@@ -858,15 +1004,10 @@ export default function KontenPage() {
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Konten</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Jenis Konten</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">PIC</th>
-              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Bobot</th>
-              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Tgl Produksi</th>
-              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Jam Mulai Approval Manager</th>
-              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Sisa Waktu</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Lokasi</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Target Insight</th>
               <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
-              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Status SLA</th>
-              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right print:hidden">Aksi</th>
+              <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -879,91 +1020,16 @@ export default function KontenPage() {
                     {k.materi ?? '-'}
                   </Link>
                 </td>
-                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
-                  {formatDateDMY(k.tanggal_tayang)}
-                  {k.jam_tayang
-                    ? <span className="block text-xs font-semibold text-blue-600">{fmtJam(k.jam_tayang)} WIB</span>
-                    : <span className="block text-xs text-slate-400">jam belum diset</span>}
-                </td>
+                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatDateDMY(k.tanggal_tayang)}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{k.akun_nama ?? '-'}</td>
                 <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{buildPlatformStr(k.platform_nama, k.tipe_lokasi)}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[110px] truncate">{k.tipe_konten_nama ?? '-'}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{k.jenis_konten_nama ?? '-'}</td>
                 <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatPicLabel(k.pic_name)}</td>
-                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
-                  {k.plotted_at && k.bobot
-                    ? `${k.bobot === 'major' ? 'Major' : 'Minor'}${k.produksi_durasi_menit ? ` · ${fmtDurasi(k.produksi_durasi_menit)}` : ''}`
-                    : '-'}
-                </td>
-                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
-                  {(k.plotted_at || k.kategori === 'non_sosmed') && k.tanggal_produksi ? formatDateDMY(k.tanggal_produksi) : '-'}
-                  {k.plotted_at && k.produksi_rencana?.rencana_mulai && k.produksi_rencana.rencana_selesai && (
-                    <span className="block text-xs font-semibold text-blue-600">{fmtJam(k.produksi_rencana.rencana_mulai)}–{fmtJam(k.produksi_rencana.rencana_selesai)} WIB</span>
-                  )}
-                </td>
-                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
-                  {(() => {
-                    const m = jamMulaiApprovalManager(k);
-                    return m ? <>{m.tanggal}<span className="block text-xs font-semibold text-blue-600">{m.jam} WIB</span></> : '-';
-                  })()}
-                </td>
-                {(() => {
-                  // sisa waktu mengikuti tahap yang sedang berjalan: produksi, revisi, approval, atau upload
-                  const t = k.tahap_aktif && k.tahap_aktif.batas_at && !['done', 'cancelled', 'taken_down'].includes(k.workflow_status) ? k.tahap_aktif : null;
-                  if (!t) return <td className="px-4 py-3.5 text-slate-400">-</td>;
-                  const label = TAHAP_LABEL[t.tahap as TahapKode] ?? t.tahap;
-                  if (k.sedang_pause && (t.tahap === 'produksi' || t.tahap === 'revisi')) {
-                    const beku = k.pause_sisa_menit;
-                    return (
-                      <td className="px-4 py-3.5 tabular-nums min-w-[200px]">
-                        {beku == null ? <span className="text-slate-400">-</span>
-                          : beku >= 0
-                            ? <span className="text-slate-600">{fmtDurasi(beku)}</span>
-                            : <span className="text-red-600 font-semibold">Over {fmtDurasi(-beku)}</span>}
-                        <span className="block text-xs text-slate-400 max-w-[220px]">{label} · waktu dibekukan</span>
-                      </td>
-                    );
-                  }
-                  const tgl = (iso: string) => wibDateStr(new Date(iso)).split('-').reverse().join('-');
-                  const nowMs = nowIso ? new Date(nowIso).getTime() : null;
-                  // jadwal upload belum dibuka: hitung mundur belum berjalan
-                  if (t.tahap === 'unggah' && nowMs !== null) {
-                    const buka = unggahMulai(new Date(t.tersedia_at), t.rencana_mulai ? new Date(t.rencana_mulai) : null);
-                    if (nowMs < buka.getTime()) {
-                      return (
-                        <td className="px-4 py-3.5 tabular-nums min-w-[200px]">
-                          <span className="text-slate-400">-</span>
-                          <span className="block text-xs text-slate-400 max-w-[220px]">Jadwal upload dibuka {fmtJam(buka.toISOString())} {tgl(buka.toISOString())}</span>
-                        </td>
-                      );
-                    }
-                  }
-                  const sisa = nowIso ? diffMinutes(new Date(t.batas_at!), new Date(nowIso)) : null;
-                  const batasKuning = ['head_multimedia', 'head_dm', 'manager_smbd'].includes(t.tahap) ? 5 : 15;
-                  return (
-                    <td className="px-4 py-3.5 tabular-nums min-w-[200px]">
-                      {sisa === null ? <span className="text-slate-400">-</span>
-                        : sisa >= 0
-                          ? <span className={sisa <= batasKuning ? 'text-amber-600 font-semibold' : 'text-slate-600'}>{fmtDurasi(sisa)}</span>
-                          : <span className="text-red-600 font-semibold">Over {fmtDurasi(-sisa)}</span>}
-                      <span className="block text-xs text-slate-400 max-w-[220px]">{label} · batas {fmtJam(t.batas_at)} {tgl(t.batas_at!)}</span>
-                    </td>
-                  );
-                })()}
                 <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasi(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                 <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
+                <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
                 <td className="px-4 py-3.5">
-                  <div className="flex flex-col items-start gap-1">
-                    <StatusBadge status={k.workflow_status} detail />
-                    {k.sedang_pause && <span className={`${BADGE_DASAR} bg-orange-500 text-white`}>Dijeda</span>}
-                    {k.pause_terbuka && <span className="text-xs text-amber-700 whitespace-nowrap">Pause menunggu persetujuan</span>}
-                    {k.reschedule_terbuka && <span className="text-xs text-violet-700 whitespace-nowrap">Reschedule menunggu persetujuan</span>}
-                  </div>
-                </td>
-                <td className="px-4 py-3.5">
-                  {statusSlaMap[k.id] ? <StatusTayangChip chip={statusSlaMap[k.id]} /> : <span className="text-slate-400">-</span>}
-                </td>
-                <td className="px-4 py-3.5 print:hidden">
                   <div className="flex items-center gap-1 justify-end">
                     {role === 'tim_sosmed' && k.workflow_status === 'waiting_publish' && (
                       <button
@@ -977,66 +1043,7 @@ export default function KontenPage() {
                         </svg>
                       </button>
                     )}
-                    {role === 'head_dm' && k.kategori !== 'non_sosmed' && ['belum_ada_jam_tayang', 'menunggu_plotting', 'to_do'].includes(k.workflow_status) && (
-                      <Link
-                        href={`/konten/${k.id}/jam-tayang`}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-700 hover:bg-cyan-50 transition-colors"
-                        title={k.jam_tayang ? 'Ubah Jam Tayang' : 'Set Jam Tayang'}
-                        aria-label={`Set jam tayang: ${k.materi ?? k.id}`}
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                      </Link>
-                    )}
-                    {role === 'head_multimedia' && k.kategori !== 'non_sosmed' && ['menunggu_plotting', 'to_do'].includes(k.workflow_status) && (
-                      <Link
-                        href={`/konten/${k.id}/plotting`}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-700 hover:bg-indigo-50 transition-colors"
-                        title={k.workflow_status === 'to_do' ? 'Ubah Plotting' : 'Plotting Staff'}
-                        aria-label={`Plotting: ${k.materi ?? k.id}`}
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-                        </svg>
-                      </Link>
-                    )}
-                    {tampilAjukanReschedule(k, role) && (
-                      <button
-                        onClick={() => setReschedId(k.id)}
-                        className="p-1.5 rounded-lg text-violet-600 hover:text-violet-800 hover:bg-violet-50 transition-colors cursor-pointer"
-                        title="Reschedule (tukar Jam Tayang)"
-                        aria-label={`Reschedule: ${k.materi ?? k.id}`}
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
-                        </svg>
-                      </button>
-                    )}
-                    {tampilAjukanPause(k, isPicOf(userId, k.pic_name)) && (
-                      <button
-                        onClick={() => setPauseModal({ id: k.id, judul: k.materi ?? k.judul })}
-                        className="p-1.5 rounded-lg text-amber-600 hover:text-amber-800 hover:bg-amber-50 transition-colors cursor-pointer"
-                        title="Ajukan Pause"
-                        aria-label={`Ajukan Pause: ${k.materi ?? k.id}`}
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                      </button>
-                    )}
-                    {tampilResume(k, isPicOf(userId, k.pic_name)) && (
-                      <button
-                        onClick={() => doResume(k.id)}
-                        disabled={resumeLoading.has(k.id)}
-                        className="px-2 py-1 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
-                        title="Resume (lanjutkan produksi)"
-                        aria-label={`Resume: ${k.materi ?? k.id}`}
-                      >
-                        Resume
-                      </button>
-                    )}
-                    {isPicOf(userId, k.pic_name) && !k.sedang_pause && canSubmitLink(k.workflow_status) && (
+                    {USER_NAMES[userId] === k.pic_name && canSubmitLink(k.workflow_status) && (
                       <button
                         onClick={() => openLinkModal(k.id, k.workflow_status)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
@@ -1048,9 +1055,9 @@ export default function KontenPage() {
                         </svg>
                       </button>
                     )}
-                    {k.workflow_status === 'to_do' && !k.reschedule_terbuka && isPicOf(userId, k.pic_name) && (
+                    {k.workflow_status === 'to_do' && (
                       <button
-                        onClick={() => doMulaiKerjakan(k.id, k.produksi_rencana?.rencana_mulai)}
+                        onClick={() => doMulaiKerjakan(k.id)}
                         disabled={mulaiLoading.has(k.id)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-green-600 hover:bg-green-50 transition-colors disabled:opacity-50 cursor-pointer"
                         title="Mulai Kerjakan"
@@ -1079,19 +1086,21 @@ export default function KontenPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                       </svg>
                     </Link>
-                    {canEditKonten(k.workflow_status) && (
+                    {canEditKonten(k.workflow_status, role, String(k.created_by) === userId) && (
                       <Link
                         href={`/konten/${k.id}/edit`}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                        title="Edit"
+                        title={REJECTED_IDE.includes(k.workflow_status) ? 'Revisi & Ajukan Ulang Ide' : 'Edit'}
                         aria-label={`Edit konten: ${k.materi ?? k.id}`}
                       >
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                          <path strokeLinecap="round" strokeLinejoin="round" d={REJECTED_IDE.includes(k.workflow_status)
+                            ? 'M4 4v5h5M20 20v-5h-5M5 9a8 8 0 0113-3l2 3M19 15a8 8 0 01-13 3l-2-3'
+                            : 'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z'} />
                         </svg>
                       </Link>
                     )}
-                    {canDeleteKonten(k.workflow_status) && (
+                    {canDeleteKonten(role) && (
                     <button
                       onClick={() => doDelete(k.id)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
@@ -1103,10 +1112,9 @@ export default function KontenPage() {
                       </svg>
                     </button>
                     )}
-                    {APPROVAL_ROLES.includes(role) && !['cancelled', 'done', 'taken_down'].includes(k.workflow_status) && (
+                    {canCancelKonten(k.workflow_status, role) && (
                       <button
-                        onClick={() => doCancel(k.id)}
-                        disabled={cancelLoading.has(k.id)}
+                        onClick={() => setCancelTarget({ id: k.id, ide: PENDING_IDE.includes(k.workflow_status) || REJECTED_IDE.includes(k.workflow_status) })}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-orange-600 hover:bg-orange-50 transition-colors cursor-pointer disabled:opacity-50"
                         title="Cancel"
                         aria-label={`Cancel konten: ${k.materi ?? k.id}`}
@@ -1135,7 +1143,7 @@ export default function KontenPage() {
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={18} className="px-5 py-12 text-center text-slate-400">
+                <td colSpan={12} className="px-5 py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <svg className="w-8 h-8 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -1197,32 +1205,6 @@ export default function KontenPage() {
         </div>
       )}
 
-      {pauseModal && (
-        <PauseModal
-          kontenId={pauseModal.id}
-          userId={userId}
-          judul={pauseModal.judul}
-          onClose={() => setPauseModal(null)}
-          onDone={() => { setPauseModal(null); loadList(); }}
-        />
-      )}
-
-      {reschedId !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 print:hidden">
-          <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={() => setReschedId(null)} />
-          <div role="dialog" aria-modal="true" className="relative w-full max-w-xl shadow-2xl rounded-xl text-left">
-            <RescheduleForm
-              kontenId={reschedId}
-              userId={userId}
-              onCancel={() => setReschedId(null)}
-              onDone={() => { setReschedId(null); loadList(); }}
-            />
-          </div>
-        </div>
-      )}
-
-      {dialog}
-
       {/* Submit Link Modal */}
       {linkModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -1271,7 +1253,7 @@ export default function KontenPage() {
 
       {/* Pagination */}
       {(totalPages > 1 || filtered.length > 0) && (
-        <div className="print:hidden flex items-center justify-between mt-4 flex-wrap gap-3">
+        <div className="flex items-center justify-between mt-4 flex-wrap gap-3">
           <div className="flex items-center gap-2">
             <p className="text-sm text-slate-400">
               Halaman <span className="font-medium text-slate-700">{safePage}</span> dari{' '}
@@ -1328,6 +1310,10 @@ export default function KontenPage() {
             </button>
           </div>
         </div>
+      )}
+      {cancelTarget && (
+        <CancelModal kontenId={cancelTarget.id} userId={userId} ide={cancelTarget.ide}
+          onClose={() => setCancelTarget(null)} onDone={loadList} />
       )}
     </div>
   );

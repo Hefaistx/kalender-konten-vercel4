@@ -3,13 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
-import { formatPicLabel, formatKontenKode, APPROVAL_ROLES, STAGE_BY_ROLE, USER_ROLES } from '@/lib/pic-utils';
-import { fmtJam, fmtDurasi, diffMinutes, wibDateStr } from '@/lib/sla';
-import { StatusTayangChip, type Tayang, type TahapTerlambat } from '../components/StatusTayang';
-import { useClockRefresh } from '@/lib/use-clock-refresh';
-import { useSimNow, useSimNowOr } from '@/lib/use-sim-now';
-import { wibDayAsLocal } from '@/lib/sim-now';
-import { RequestTypeBadge, RequestDetails, type PauseRequestItem, type RescheduleRequestItem, type RequestType } from './request-types';
+import { formatPicLabel, formatKontenKode, APPROVAL_ROLES, STAGE_BY_ROLE } from '@/lib/pic-utils';
+import { USER_ROLES, PENDING_IDE, REJECTED_IDE, PENDING_HASIL, REJECTED_HASIL } from '@/lib/workflow';
 
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -29,17 +24,7 @@ type KontenItem = {
   lokasi_kota: string | null;
   properti_nama: string | null;
   target_insight_nama: string | null;
-  jam_tayang: string | null;
-  current_attempt: number | null;
-  tahap_aktif: { tahap: string; attempt: number; tersedia_at: string; batas_at: string | null; durasi_menit: number } | null;
-  pause?: PauseRequestItem; // terisi bila baris ini permintaan Pause
-  reschedule?: RescheduleRequestItem; // terisi bila baris ini permintaan Reschedule
 };
-
-type PauseApi = PauseRequestItem & { konten_id: number };
-type RescheduleApi = RescheduleRequestItem & { konten_id: number };
-
-const jenisBaris = (k: KontenItem): RequestType => (k.pause ? 'pause' : k.reschedule ? 'reschedule' : 'approval_konten');
 
 type FilterState = {
   tanggalDari: string; tanggalSampai: string;
@@ -62,19 +47,14 @@ function buildPlatformStr(platform: string | null, tipe: string | null): string 
   return platform.split(', ').map(p => `${p} - ${label}`).join(', ');
 }
 
-const USER_MAP: Record<string, string> = USER_ROLES;
+const USER_MAP = USER_ROLES;
 
 const ROLE_STATUSES: Record<string, string[]> = {
-  head_multimedia: ['pending_head_multimedia'],
-  head_dm: ['pending_head_dm'],
-  manager_smbd: ['pending_manager_smbd'],
+  head_dm: ['pending_ide_head_dm', 'pending_head_dm'],
+  manager_smbd: ['pending_ide_manager', 'pending_manager_smbd'],
 };
 
-const ALL_PROSES_STATUSES = [
-  'pending_head_multimedia', 'rejected_head_multimedia',
-  'pending_head_dm', 'rejected_head_dm',
-  'pending_manager_smbd', 'rejected_manager_smbd',
-];
+const ALL_PROSES_STATUSES = [...PENDING_IDE, ...REJECTED_IDE, ...PENDING_HASIL, ...REJECTED_HASIL];
 
 function buildLokasiStr(tipe: string | null, kota: string | null, properti_nama: string | null): string {
   if (!tipe) return '-';
@@ -104,7 +84,7 @@ function DateRangePicker({ dari, sampai, onDariChange, onSampaiChange }: {
   onDariChange: (v: string) => void; onSampaiChange: (v: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const now = wibDayAsLocal(useSimNowOr());
+  const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
   const [hovered, setHovered] = useState<string | null>(null);
@@ -126,15 +106,11 @@ function DateRangePicker({ dari, sampai, onDariChange, onSampaiChange }: {
     else if (ds < dari) { onDariChange(ds); onSampaiChange(''); }
     else { onSampaiChange(ds); setOpen(false); }
   }
-  function toggleOpen() {
-    if (!open) { setViewYear(now.getFullYear()); setViewMonth(now.getMonth()); }
-    setOpen(o => !o);
-  }
   const label = dari ? (sampai ? `${dari} – ${sampai}` : `${dari} – ...`) : 'Pilih rentang tanggal';
   const MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
   return (
     <div ref={ref} className="relative">
-      <button type="button" onClick={toggleOpen}
+      <button type="button" onClick={() => setOpen(o => !o)}
         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-left text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
         {label}
       </button>
@@ -177,8 +153,6 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 export default function ApprovalPage() {
   const [list, setList] = useState<KontenItem[]>([]);
-  const [pauseList, setPauseList] = useState<PauseApi[]>([]);
-  const [reschedList, setReschedList] = useState<RescheduleApi[]>([]);
   const [role, setRole] = useState('');
   const [userId, setUserId] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -189,22 +163,11 @@ export default function ApprovalPage() {
   const [allJenisKonten, setAllJenisKonten] = useState<string[]>([]);
   const [allAkun, setAllAkun] = useState<string[]>([]);
   const [approvalTab, setApprovalTab] = useState<'tugas-saya' | 'semua-proses'>('tugas-saya');
-  const simMs = useSimNow();
-  const nowIso = simMs !== null ? new Date(simMs).toISOString() : '';
-  const [tayangMap, setTayangMap] = useState<Record<number, { status_tayang: Tayang; tahap_over: TahapTerlambat[] }>>({});
 
   function loadData(uid: string) {
     setUserId(uid);
     setRole(USER_MAP[uid] ?? '');
     fetch('/api/konten').then(r => r.json()).then(setList);
-    fetch('/api/pause', { cache: 'no-store' }).then(r => (r.ok ? r.json() : [])).then(setPauseList).catch(() => setPauseList([]));
-    fetch('/api/reschedule', { cache: 'no-store' }).then(r => (r.ok ? r.json() : [])).then(setReschedList).catch(() => setReschedList([]));
-    fetch('/api/sla/monitoring', { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : null))
-      .then((m: { konten: { id: number; status_tayang: Tayang; tahap_over: TahapTerlambat[] }[] } | null) => {
-        if (m) setTayangMap(Object.fromEntries(m.konten.map(x => [x.id, { status_tayang: x.status_tayang, tahap_over: x.tahap_over }])));
-      })
-      .catch(() => {});
   }
 
   useEffect(() => {
@@ -221,27 +184,9 @@ export default function ApprovalPage() {
   }, []);
 
 
-  useClockRefresh(() => loadData(localStorage.getItem('active_user_id') ?? ''));
-
   const validStatuses = approvalTab === 'semua-proses' ? ALL_PROSES_STATUSES : (ROLE_STATUSES[role] ?? []);
   const safeList = Array.isArray(list) ? list : [];
-  const kontenTasks = safeList.filter(k => validStatuses.includes(k.workflow_status));
-  // Permintaan Pause: Head Multimedia melihat tahap 1, Manager BDSM tahap 2; "Semua Proses" melihat semuanya.
-  const pauseStageStatus = role === 'head_multimedia' ? 'pending_head_multimedia' : role === 'manager_smbd' ? 'pending_manager_smbd' : '';
-  const pauseTasks: KontenItem[] = (Array.isArray(pauseList) ? pauseList : [])
-    .filter(p => approvalTab === 'semua-proses' || p.status === pauseStageStatus)
-    .flatMap(p => {
-      const k = safeList.find(x => x.id === p.konten_id);
-      return k ? [{ ...k, pause: p }] : [];
-    });
-  // Permintaan Reschedule: satu tahap, hanya Manager BDSM yang memutuskan; "Semua Proses" melihat semuanya.
-  const reschedTasks: KontenItem[] = (Array.isArray(reschedList) ? reschedList : [])
-    .filter(() => approvalTab === 'semua-proses' || role === 'manager_smbd')
-    .flatMap(r => {
-      const k = safeList.find(x => x.id === r.konten_id);
-      return k ? [{ ...k, reschedule: r }] : [];
-    });
-  const displayTasks = [...reschedTasks, ...pauseTasks, ...kontenTasks];
+  const displayTasks = safeList.filter(k => validStatuses.includes(k.workflow_status));
 
   const filteredTasks = displayTasks.filter(k => {
     const f = appliedFilter;
@@ -296,7 +241,7 @@ export default function ApprovalPage() {
           </svg>
         </div>
         <p className="font-semibold text-slate-700">Akses Ditolak</p>
-        <p className="text-sm text-slate-400 mt-1">Halaman ini hanya untuk Head Multimedia, Head Digital Marketing, dan Manager BDSM.</p>
+        <p className="text-sm text-slate-400 mt-1">Halaman ini hanya untuk Head Digital Marketing dan Manager SMBD.</p>
       </div>
     );
   }
@@ -313,7 +258,6 @@ export default function ApprovalPage() {
               : 'Tidak ada konten menunggu approval'}
         </p>
       </div>
-
 
       {/* Tab: Tugas Saya / Semua Proses */}
       <div className="flex gap-1.5 mb-5">
@@ -448,9 +392,8 @@ export default function ApprovalPage() {
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-left">
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider w-10">No.</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Jenis Permintaan</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Kode</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Jam Tayang</th>
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Tanggal Tayang</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Akun</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Platform</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Konten</th>
@@ -458,36 +401,16 @@ export default function ApprovalPage() {
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">PIC</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Lokasi</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Target Insight</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Batas Approval</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Sisa Waktu</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Status Tayang</th>
-                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Detail Permintaan</th>
-                {approvalTab === 'semua-proses' && (
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
-                )}
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pagedTasks.map((k, idx) => (
-                <tr key={`${k.id}-${jenisBaris(k)}-${k.pause?.id ?? k.reschedule?.id ?? 'a'}`} className="hover:bg-slate-50 transition-colors">
+                <tr key={k.id} className="hover:bg-slate-50 transition-colors">
                   <td className="px-4 py-3.5 text-slate-400 text-xs">{(safePage - 1) * pageSize + idx + 1}</td>
-                  <td className="px-4 py-3.5"><RequestTypeBadge type={jenisBaris(k)} /></td>
-                  <td className="px-4 py-3.5 text-slate-400 text-xs font-mono whitespace-nowrap">
-                    {formatKontenKode(k)}
-                    {(k.current_attempt ?? 1) > 1 && (
-                      <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-100 text-red-700 font-sans">Revisi ke-{(k.current_attempt ?? 1) - 1}</span>
-                    )}
-                    {(tayangMap[k.id]?.tahap_over ?? []).filter(o => o.tahap === 'produksi' || o.tahap === 'revisi').map((o, i) => (
-                      <span key={i} className="mt-1 flex w-fit items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 font-sans whitespace-nowrap">
-                        {o.tahap === 'produksi' ? 'Produksi' : 'Revisi'} Over {fmtDurasi(o.over_menit)}
-                      </span>
-                    ))}
-                  </td>
-                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
-                    {formatDateDMY(k.tanggal_tayang)}
-                    {k.jam_tayang && <span className="block text-xs font-semibold text-blue-600">{fmtJam(k.jam_tayang)} WIB</span>}
-                  </td>
+                  <td className="px-4 py-3.5 text-slate-400 text-xs font-mono whitespace-nowrap">{formatKontenKode(k)}</td>
+                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatDateDMY(k.tanggal_tayang)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{k.akun_nama ?? '-'}</td>
                   <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{buildPlatformStr(k.platform_nama, k.tipe_lokasi)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[110px] truncate">{k.tipe_konten_nama ?? '-'}</td>
@@ -495,29 +418,8 @@ export default function ApprovalPage() {
                   <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatPicLabel(k.pic_name)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasiStr(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
-                  <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap tabular-nums">{k.tahap_aktif?.batas_at && !k.pause && !k.reschedule ? (
-                    <>
-                      {fmtJam(k.tahap_aktif.batas_at)}
-                      <span className="block text-xs text-slate-400">{wibDateStr(new Date(k.tahap_aktif.batas_at)).split('-').reverse().join('-')}</span>
-                    </>
-                  ) : '-'}</td>
-                  <td className="px-4 py-3.5 whitespace-nowrap tabular-nums">
-                    {(() => {
-                      if (!k.tahap_aktif?.batas_at || !nowIso || k.pause || k.reschedule) return <span className="text-slate-400">-</span>;
-                      const sisa = diffMinutes(new Date(k.tahap_aktif.batas_at), new Date(nowIso));
-                      return sisa >= 0
-                        ? <span className={sisa <= 5 ? 'text-amber-600 font-semibold' : 'text-slate-600'}>{fmtDurasi(sisa)}</span>
-                        : <span className="text-red-600 font-semibold">Over {fmtDurasi(-sisa)}</span>;
-                    })()}
-                  </td>
-                  <td className="px-4 py-3.5">
-                    {tayangMap[k.id] ? <StatusTayangChip chip={tayangMap[k.id].status_tayang} /> : <span className="text-slate-400">-</span>}
-                  </td>
-                  <td className="px-4 py-3.5 text-slate-600"><RequestDetails type={jenisBaris(k)} item={k.pause ?? k.reschedule ?? k} /></td>
-                  {approvalTab === 'semua-proses' && (
-                    <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} detail /></td>
-                  )}
-                  <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                  <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
+                  <td className="px-4 py-3.5 text-right">
                     <Link
                       href={`/konten/${k.id}`}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"

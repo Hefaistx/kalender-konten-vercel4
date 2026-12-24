@@ -12,18 +12,6 @@
   --font-mono: var(--font-geist-mono);
 }
 
-/* Cetak / Unduh PDF: sidebar disembunyikan dan konten tidak terpotong tinggi layar */
-@media print {
-  @page { size: A4 landscape; margin: 10mm; }
-  body { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
-  aside { display: none !important; }
-  main { overflow: visible !important; padding: 0 !important; }
-  table { font-size: 11px; }
-  thead { display: table-header-group; }
-  tr { break-inside: avoid; }
-  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-}
-
 body {
   background: #f8fafc;
   color: #0f172a;

@@ -3,99 +3,35 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { USER_ROLES as ROLES_BY_ID } from '@/lib/pic-utils';
-import SimClock from './SimClock';
+import { USERS, USER_ROLES, APPROVAL_ROLES } from '@/lib/workflow';
 
-const USERS = [
-  { id: 1, name: 'Anggri Nugroho',  label: 'Tim Multimedia',        initials: 'AG', color: 'bg-blue-500' },
-  { id: 2, name: 'Rahmat',          label: 'Tim Sosmed',            initials: 'RH', color: 'bg-emerald-500' },
-  { id: 3, name: 'Arif Hendrawan',  label: 'Tim Multimedia',        initials: 'AH', color: 'bg-violet-500' },
-  { id: 4, name: 'Fadli Hartanto',     label: 'Manager BDSM',          initials: 'FH', color: 'bg-amber-500' },
-  { id: 5, name: 'Ridlo S. Nugroho',   label: 'Head Multimedia',       initials: 'RN', color: 'bg-rose-500' },
-  { id: 6, name: 'Saskia Ekky',        label: 'Head Digital Marketing', initials: 'SE', color: 'bg-cyan-600' },
-  { id: 7, name: 'Ikhlash Agus Saputro', label: 'Tim Multimedia',        initials: 'IK', color: 'bg-teal-500' },
-  { id: 8, name: 'Galih Rian',      label: 'Tim Multimedia',        initials: 'GR', color: 'bg-orange-500' },
+
+const NAV_BASE = [
+  {
+    group: 'Setting Akun',
+    items: [
+      { label: 'Setting Akun', href: '/master/akun', activePrefix: '/master' },
+    ],
+  },
+  {
+    group: 'Kalender Konten',
+    items: [
+      { label: 'Kalender Konten', href: '/kalender', activePrefix: '/kalender' },
+      { label: 'Daftar Konten', href: '/konten', activePrefix: '/konten' },
+    ],
+  },
 ];
-
-const roleOf = (id: number | null) => (id ? ROLES_BY_ID[String(id)] ?? '' : '');
-
-const APPROVAL_ROLES = ['head_multimedia', 'head_dm', 'manager_smbd'];
-
-type SubMenu = { label: string; href: string; active: boolean };
-
-/** Menu induk yang bisa dibuka-tutup dan memuat sub menu; terbuka otomatis saat halaman anaknya sedang dibuka. */
-function MenuInduk({ label, icon, open, aktif, onToggle, items }: {
-  label: string; icon: React.ReactNode; open: boolean; aktif: boolean; onToggle: () => void; items: SubMenu[];
-}) {
-  return (
-    <div className="mb-6">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className={`w-full flex items-center justify-between gap-2.5 px-5 py-2 text-sm font-semibold transition-all cursor-pointer ${
-          aktif ? 'text-blue-700' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50'
-        }`}
-      >
-        <span className="flex items-center gap-2.5">
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>{icon}</svg>
-          {label}
-        </span>
-        <svg className={`w-4 h-4 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
-      </button>
-      {open && items.map(item => (
-        <Link
-          key={item.href}
-          href={item.href}
-          className={`flex items-center gap-2.5 pl-12 pr-5 py-2 text-sm transition-all ${
-            item.active
-              ? 'text-blue-700 bg-blue-50 font-semibold border-r-2 border-blue-600'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-          }`}
-        >
-          {item.label}
-        </Link>
-      ))}
-    </div>
-  );
-}
 
 export default function Sidebar() {
   const pathname = usePathname();
   const [activeId, setActiveId] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
-  const [notifCount, setNotifCount] = useState(0);
-  const [masterManual, setMasterManual] = useState<boolean | null>(null);
-  const [monitoringManual, setMonitoringManual] = useState<boolean | null>(null);
-  const [kalenderManual, setKalenderManual] = useState<boolean | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const stored = localStorage.getItem('active_user_id');
     if (stored) setActiveId(Number(stored));
   }, []);
-
-  useEffect(() => {
-    if (!activeId) { setNotifCount(0); return; }
-    let cancelled = false;
-    const load = () =>
-      fetch(`/api/sla/notifications?user_id=${activeId}`, { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : []))
-        .then((rows: unknown) => { if (!cancelled && Array.isArray(rows)) setNotifCount(rows.length); })
-        .catch(() => {});
-    load();
-    const t = setInterval(load, 30_000);
-    window.addEventListener('clock-changed', load);
-    window.addEventListener('konten-changed', load);
-    return () => {
-      cancelled = true;
-      clearInterval(t);
-      window.removeEventListener('clock-changed', load);
-      window.removeEventListener('konten-changed', load);
-    };
-  }, [activeId]);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -115,43 +51,20 @@ export default function Sidebar() {
   }
 
   const active = USERS.find(u => u.id === activeId);
-  const activeRole = roleOf(activeId);
+  const activeRole = activeId ? (USER_ROLES[activeId] ?? '') : '';
   const isApprover = APPROVAL_ROLES.includes(activeRole);
-  const NAV = [
-    {
-      group: 'Service Level',
-      items: [
-        { label: notifCount > 0 ? `Notifikasi (${notifCount})` : 'Notifikasi', href: '/notifikasi', activePrefix: '/notifikasi' },
-      ],
-    },
-  ];
-
-  // Menu Kalender Konten: Kalender Konten, Daftar Konten, Approval (Head dan Manager BDSM), dan Timeline Produksi
-  const kalenderItems: SubMenu[] = [
-    { label: 'Kalender Konten', href: '/kalender', active: pathname.startsWith('/kalender') },
-    { label: 'Daftar Konten', href: '/konten', active: pathname.startsWith('/konten') },
-    ...(isApprover ? [{ label: 'Approval', href: '/tugas', active: pathname.startsWith('/tugas') }] : []),
-    { label: 'Timeline Produksi', href: '/timeline', active: pathname.startsWith('/timeline') },
-  ];
-  const inKalender = kalenderItems.some(i => i.active);
-  const kalenderOpen = kalenderManual ?? inKalender;
-
-  // Menu Master (hanya Head dan Manager BDSM): sub menu Setting Akun dan Master Waktu Approval
-  const inSla = pathname.startsWith('/master/sla');
-  const inMaster = pathname.startsWith('/master');
-  const masterItems = [
-    { label: 'Setting Akun', href: '/master/akun', active: inMaster && !inSla },
-    { label: 'Master Waktu Approval', href: '/master/sla/waktu-tahapan', active: inSla },
-  ];
-  const masterOpen = masterManual ?? inMaster;
-
-  // Menu Monitoring: sub menu Monitoring SLA, di atas grup Service Level.
-  // Monitoring Productivity disembunyikan karena tidak ada di permintaan sistem; halaman /productivity tetap ada.
-  const monitoringItems: SubMenu[] = [
-    { label: 'Monitoring SLA', href: '/monitoring', active: pathname.startsWith('/monitoring') },
-  ];
-  const inMonitoring = monitoringItems.some(i => i.active);
-  const monitoringOpen = monitoringManual ?? inMonitoring;
+  const NAV = isApprover
+    ? [
+        ...NAV_BASE.slice(0, 1),
+        {
+          ...NAV_BASE[1],
+          items: [
+            ...NAV_BASE[1].items,
+            { label: 'Approval', href: '/tugas', activePrefix: '/tugas' },
+          ],
+        },
+      ]
+    : NAV_BASE;
 
   return (
     <aside className="w-56 shrink-0 bg-white border-r border-slate-200 h-screen flex flex-col shadow-sm overflow-y-auto">
@@ -172,35 +85,6 @@ export default function Sidebar() {
 
       {/* Nav */}
       <nav className="flex-1 py-5 overflow-y-auto">
-        {isApprover && (
-          <MenuInduk
-            label="Master"
-            icon={<path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />}
-            open={masterOpen}
-            aktif={inMaster}
-            onToggle={() => setMasterManual(!masterOpen)}
-            items={masterItems}
-          />
-        )}
-
-        <MenuInduk
-          label="Kalender Konten"
-          icon={<path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />}
-          open={kalenderOpen}
-          aktif={inKalender}
-          onToggle={() => setKalenderManual(!kalenderOpen)}
-          items={kalenderItems}
-        />
-
-        <MenuInduk
-          label="Monitoring"
-          icon={<path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />}
-          open={monitoringOpen}
-          aktif={inMonitoring}
-          onToggle={() => setMonitoringManual(!monitoringOpen)}
-          items={monitoringItems}
-        />
-
         {NAV.map(section => (
           <div key={section.group} className="mb-6">
             <p className="px-5 mb-2 text-xs font-semibold text-slate-400 uppercase tracking-wider">
@@ -225,8 +109,6 @@ export default function Sidebar() {
           </div>
         ))}
       </nav>
-
-      <SimClock />
 
       {/* User Switcher Dropdown */}
       <div className="border-t border-slate-100 p-4" ref={dropdownRef}>

@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { simNow } from '@/lib/sim-clock';
-import { overMinutes } from '@/lib/sla';
-import { closeTahap, getKonten, getTahapRows } from '@/lib/sla-db';
 
 const SOSMED_STATUSES = ['waiting_publish'];
 
@@ -65,21 +62,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const summary = attached.map(p => `${p.nama}: ${p.link_upload}`).join('; ');
     const firstLink = attached[0]?.link_upload ?? null;
 
-    const now = await simNow();
     await query(
-      `INSERT INTO konten_uploads (konten_id, uploader_user_id, tipe, bukti, created_at) VALUES ($1,$2,$3,$4,$5)`,
-      [id, uploader_user_id, 'sosmed', summary, now.toISOString()]
+      `INSERT INTO konten_uploads (konten_id, uploader_user_id, tipe, bukti) VALUES ($1,$2,$3,$4)`,
+      [id, uploader_user_id, 'sosmed', summary]
     );
     await query(`UPDATE konten SET workflow_status='done', link_konten=$1 WHERE id=$2`, [firstLink, id]);
-
-    // SLA: selesaikan tahap upload dan catat kelebihan waktu tayang (waktu upload - jam tayang)
-    const konten = await getKonten(id);
-    if (konten?.plotted_at) {
-      const up = [...(await getTahapRows(konten.id))].reverse().find(r => r.tahap === 'unggah' && !r.selesai_at);
-      if (up) await closeTahap(up, now, { actorUserId: Number(uploader_user_id) || null });
-      const kelebihan = konten.jam_tayang ? overMinutes(now, konten.jam_tayang) : 0;
-      await query(`UPDATE konten SET kelebihan_tayang_menit = $1 WHERE id = $2`, [kelebihan, konten.id]);
-    }
 
     return NextResponse.json({ ok: true, new_status: 'done' });
   } catch (err) {
@@ -107,12 +94,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       )
     `, [id, tipe]);
 
-    await query(`UPDATE konten SET workflow_status='waiting_publish', link_konten=NULL, kelebihan_tayang_menit=NULL WHERE id=$1`, [id]);
-    await query(
-      `UPDATE konten_tahap SET selesai_at = NULL, hasil = NULL, over_menit = NULL, actor_user_id = NULL
-       WHERE id = (SELECT id FROM konten_tahap WHERE konten_id = $1 AND tahap = 'unggah' ORDER BY id DESC LIMIT 1)`,
-      [id]
-    );
+    await query(`UPDATE konten SET workflow_status='waiting_publish', link_konten=NULL WHERE id=$1`, [id]);
     return NextResponse.json({ ok: true, new_status: 'waiting_publish' });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
@@ -152,8 +134,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     if (uploader_user_id) {
       await query(
-        `INSERT INTO konten_uploads (konten_id, uploader_user_id, tipe, bukti, created_at) VALUES ($1,$2,$3,$4,$5)`,
-        [id, uploader_user_id, 'sosmed', summary, (await simNow()).toISOString()]
+        `INSERT INTO konten_uploads (konten_id, uploader_user_id, tipe, bukti) VALUES ($1,$2,$3,$4)`,
+        [id, uploader_user_id, 'sosmed', summary]
       );
     }
     await query(`UPDATE konten SET link_konten=$1 WHERE id=$2`, [firstLink, id]);

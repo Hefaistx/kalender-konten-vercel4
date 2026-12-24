@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { simNow } from '@/lib/sim-clock';
-import { cekTanggalNonSosmed, cekTanggalTayang, isNonSosmed, projectTayang } from '@/lib/sla';
-import { getKonten, getKontenPics, getPicOptions, getTahapRows } from '@/lib/sla-db';
-import { getPauseOfKonten } from '@/lib/pause-db';
-import { getRescheduleTerbuka, kontenTerkunciReschedule } from '@/lib/reschedule-db';
-import { alasanTerkunciReschedule } from '@/lib/reschedule';
+import { APPROVAL_ROLES, REJECTED_IDE, canCancelKonten, canDeleteKonten, canEditKonten, initialIdeStatus } from '@/lib/workflow';
+
+async function findUser(userId: unknown) {
+  const rows = await query<{ id: number; name: string; role: string }>(`SELECT id, name, role FROM users WHERE id=$1`, [Number(userId) || 0]);
+  return rows[0] ?? null;
+}
+
+function addLog(kontenId: string, userId: number, aksi: string, catatan: string | null = null) {
+  return query(`INSERT INTO konten_log (konten_id, user_id, aksi, catatan) VALUES ($1,$2,$3,$4)`, [kontenId, userId, aksi, catatan]);
+}
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -13,11 +17,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
     const rows = await query(`
       SELECT k.*,
-        (SELECT STRING_AGG(p.nama, ', ' ORDER BY p.nama)
-         FROM konten_pic kpp JOIN master_pic p ON p.id = kpp.pic_id
-         WHERE kpp.konten_id = k.id) AS pic_name,
-        k.tanggal_tayang::text AS tanggal_tayang_str,
-        k.tanggal_produksi::text AS tanggal_produksi_str,
+        mp.nama AS pic_name,
         a.nama  AS akun_nama,
         j.nama  AS jenis_konten_nama,
         tc.nama AS tipe_konten_nama,
@@ -26,6 +26,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
          JOIN master_platform plat ON plat.id = kplat.platform_id
          WHERE kplat.konten_id = k.id) AS platform_nama
       FROM konten k
+      LEFT JOIN master_pic mp ON mp.id = k.pic_id
       LEFT JOIN master_akun a ON a.id = k.akun_id
       LEFT JOIN master_jenis_konten j ON j.id = k.jenis_konten_id
       LEFT JOIN master_tipe_konten tc ON tc.id = k.tipe_konten_id
@@ -80,32 +81,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       WHERE kls.konten_id = $1 ORDER BY kls.created_at
     `, [id]);
 
-    // Service Level: rencana vs aktual per tahap, estimasi tayang berjalan, dan opsi tingkat revisi
-    const k = rows[0] as { workflow_status: string; jam_tayang: Date | null; current_attempt: number; plotted_at: Date | null; jenis_konten_id: number | null; bobot_id: number | null };
-    const now = await simNow();
-    const tahap = await getTahapRows(Number(id));
-    const pics = await getKontenPics(Number(id));
-    const projection =
-      k.plotted_at && k.jam_tayang
-        ? projectTayang({ now, jamTayang: new Date(k.jam_tayang), status: k.workflow_status, attempt: k.current_attempt, rows: tahap })
-        : null;
-    const tingkatRevisi = k.jenis_konten_id
-      ? await query(
-          `SELECT id, tingkat, durasi_menit FROM master_durasi_revisi WHERE jenis_konten_id = $1 ORDER BY durasi_menit, tingkat`,
-          [k.jenis_konten_id]
-        )
-      : [];
-    const bobot = k.bobot_id
-      ? (await query(`SELECT id, bobot, durasi_menit FROM master_bobot_task WHERE id = $1`, [k.bobot_id]))[0] ?? null
-      : null;
+    const logs = await query(`
+      SELECT l.*, u.name AS user_name
+      FROM konten_log l
+      LEFT JOIN users u ON u.id = l.user_id
+      WHERE l.konten_id = $1 ORDER BY l.created_at
+    `, [id]);
 
-    return NextResponse.json({
-      ...rows[0], platform_ids, platforms, target_insights: targetInsights, properti, uploads, approvals,
-      link_submissions: linkSubmissions,
-      pauses: await getPauseOfKonten(Number(id)),
-      reschedule_terbuka: await getRescheduleTerbuka(Number(id)).catch(() => undefined) ?? null,
-      now: now.toISOString(), pics, tahap, projection, tingkat_revisi_options: tingkatRevisi, bobot,
-    });
+    return NextResponse.json({ ...rows[0], logs, platform_ids, platforms, target_insights: targetInsights, properti, uploads, approvals, link_submissions: linkSubmissions });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });
@@ -117,15 +100,30 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const body = await req.json();
     const {
-      judul, tanggal_tayang,
+      judul, tanggal_tayang, tanggal_produksi,
       akun_id, platform_ids = [], jenis_konten_id, tipe_konten_id,
       target_insight_ids = [],
       catatan, tipe_lokasi, lokasi_kota,
       referensi_konten, materi, properti_ids = [],
+      user_id,
     } = body;
+    let { pic_id } = body;
 
-    const existing = await getKonten(id);
-    if (existing && isNonSosmed(existing.kategori)) return await ubahNonSosmed(id, existing, body);
+    const user = await findUser(user_id);
+    const current = await query<{ workflow_status: string; created_by: number | null; pic_id: number | null }>(
+      `SELECT workflow_status, created_by, pic_id FROM konten WHERE id=$1`, [id]
+    );
+    if (!current.length) return NextResponse.json({ error: 'Konten tidak ditemukan' }, { status: 404 });
+    const before = current[0];
+    if (!user || !canEditKonten(before.workflow_status, user.role, before.created_by === user.id)) {
+      return NextResponse.json({ error: 'Anda tidak bisa mengedit konten pada status ini' }, { status: 403 });
+    }
+    const resubmit = REJECTED_IDE.includes(before.workflow_status);
+    if (user.role === 'tim_multimedia') {
+      const own = await query(`SELECT 1 FROM master_jenis_konten_pic WHERE pic_id=$1 AND jenis_konten_id=$2`, [before.pic_id, jenis_konten_id || 0]);
+      if (!own.length) return NextResponse.json({ error: 'Anda belum terdaftar sebagai PIC untuk jenis konten ini' }, { status: 400 });
+      pic_id = before.pic_id;
+    }
 
     if (!judul?.trim() || !tanggal_tayang) {
       return NextResponse.json({ error: 'Judul dan tanggal tayang wajib diisi' }, { status: 400 });
@@ -133,35 +131,28 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!akun_id || platform_ids.length === 0 || !jenis_konten_id || !tipe_lokasi) {
       return NextResponse.json({ error: 'Akun, Platform, Jenis Konten, dan Lokasi wajib dipilih' }, { status: 400 });
     }
+    if (!pic_id) {
+      return NextResponse.json({ error: 'PIC wajib dipilih' }, { status: 400 });
+    }
     if (!Array.isArray(target_insight_ids) || target_insight_ids.length === 0) {
       return NextResponse.json({ error: 'Target Insight wajib dipilih minimal satu' }, { status: 400 });
     }
 
-    // Tanggal Tayang ikut Jam Tayang; hanya divalidasi bila tanggalnya diubah
-    const lama = await query<{ tgl: string; jam_tayang: Date | null }>(`SELECT tanggal_tayang::text AS tgl, jam_tayang FROM konten WHERE id = $1`, [id]);
-    const tanggalBaru = String(tanggal_tayang).slice(0, 10);
-    if (lama[0] && lama[0].tgl !== tanggalBaru) {
-      const terkunci = alasanTerkunciReschedule(await kontenTerkunciReschedule(Number(id)), 'Mengubah Tanggal Tayang');
-      if (terkunci) return NextResponse.json({ error: terkunci }, { status: 409 });
-      if (lama[0].jam_tayang) {
-        return NextResponse.json({ error: 'Konten sudah punya Jam Tayang; ubah tanggal lewat Set Jam Tayang agar keduanya tetap selaras' }, { status: 400 });
-      }
-      const salahTanggal = cekTanggalTayang(tanggalBaru, await simNow());
-      if (salahTanggal) return NextResponse.json({ error: salahTanggal }, { status: 400 });
-    }
-
     await query(`
       UPDATE konten SET
-        judul = $1, tanggal_tayang = $2,
-        akun_id = $3,
-        jenis_konten_id = $4, tipe_konten_id = $5,
-        catatan = $6, tipe_lokasi = $7, lokasi_kota = $8,
-        referensi_konten = $9, materi = $10
-      WHERE id = $11
+        judul = $1, tanggal_tayang = $2, tanggal_produksi = $3,
+        akun_id = $4,
+        jenis_konten_id = $5, tipe_konten_id = $6,
+        pic_id = $7,
+        catatan = $8, tipe_lokasi = $9, lokasi_kota = $10,
+        referensi_konten = $11, materi = $12
+      WHERE id = $13
     `, [
       judul, tanggal_tayang,
+      tanggal_produksi || null,
       akun_id || null,
       jenis_konten_id || null, tipe_konten_id || null,
+      pic_id || null,
       catatan || null, tipe_lokasi || null,
       lokasi_kota || null, referensi_konten || null, materi || null, id,
     ]);
@@ -184,66 +175,49 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       await query(`INSERT INTO konten_properti (konten_id, properti_id) VALUES ($1, $2)`, [id, pid]);
     }
 
-    return NextResponse.json({ id: Number(id) });
+    if (resubmit) {
+      await query(`UPDATE konten SET workflow_status=$1 WHERE id=$2`, [initialIdeStatus(user.role), id]);
+    }
+    await addLog(id, user.id, resubmit ? 'Ide direvisi dan diajukan ulang' : 'Konten diedit');
+
+    const [saved] = await query<{ workflow_status: string }>(`SELECT workflow_status FROM konten WHERE id=$1`, [id]);
+    return NextResponse.json({ id: Number(id), workflow_status: saved.workflow_status });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
 
-// Non-Sosmed: Tanggal Target opsional; PIC dan Tanggal Produksi hanya bisa diubah sebelum Mulai.
-async function ubahNonSosmed(id: string, konten: { workflow_status: string; tanggal_produksi: string | null }, body: Record<string, unknown>) {
-  const { judul, tanggal_tayang, akun_id, jenis_konten_id, tipe_konten_id, catatan, tipe_lokasi, lokasi_kota, referensi_konten, materi, properti_ids = [], pic_id, tanggal_produksi } = body as {
-    judul?: string; tanggal_tayang?: string | null; akun_id?: number; jenis_konten_id?: number; tipe_konten_id?: number; catatan?: string;
-    tipe_lokasi?: string; lokasi_kota?: string; referensi_konten?: string; materi?: string; properti_ids?: number[]; pic_id?: number; tanggal_produksi?: string;
-  };
-  if (!judul?.trim()) return NextResponse.json({ error: 'Judul wajib diisi' }, { status: 400 });
-  if (!jenis_konten_id) return NextResponse.json({ error: 'Jenis Konten wajib dipilih' }, { status: 400 });
-  const target = tanggal_tayang ? String(tanggal_tayang).slice(0, 10) : null;
-  const belumMulai = konten.workflow_status === 'to_do';
-  const produksi = belumMulai ? (tanggal_produksi ? String(tanggal_produksi).slice(0, 10) : null) : konten.tanggal_produksi;
-  // Tanggal Produksi yang sudah ada dan tidak diubah tidak diperiksa terhadap hari ini lagi
-  const produksiBerubah = produksi !== konten.tanggal_produksi;
-  const now = await simNow();
-  const salah = produksiBerubah
-    ? cekTanggalNonSosmed({ tanggalProduksi: produksi, tanggalTarget: target, now })
-    : target && produksi && produksi > target ? 'Tanggal Produksi tidak boleh setelah Tanggal Target.' : null;
-  if (salah) return NextResponse.json({ error: salah }, { status: 400 });
-  if (belumMulai) {
-    if (!pic_id) return NextResponse.json({ error: 'PIC wajib dipilih untuk konten Non-Sosmed' }, { status: 400 });
-    const opsi = await getPicOptions(jenis_konten_id);
-    if (!opsi.some(p => p.id === Number(pic_id))) return NextResponse.json({ error: 'PIC tidak terdaftar untuk Jenis Konten ini' }, { status: 400 });
-  }
-
-  await query(
-    `UPDATE konten SET judul = $1, tanggal_tayang = $2, tanggal_produksi = $3, akun_id = $4, jenis_konten_id = $5, tipe_konten_id = $6,
-       catatan = $7, tipe_lokasi = $8, lokasi_kota = $9, referensi_konten = $10, materi = $11 WHERE id = $12`,
-    [judul.trim(), target, produksi, akun_id || null, jenis_konten_id, tipe_konten_id || null, catatan || null, tipe_lokasi || null,
-      lokasi_kota || null, referensi_konten || null, materi || null, id]
-  );
-  if (belumMulai) {
-    await query(`DELETE FROM konten_pic WHERE konten_id = $1`, [id]);
-    await query(`INSERT INTO konten_pic (konten_id, pic_id) VALUES ($1,$2)`, [id, pic_id]);
-  }
-  await query(`DELETE FROM konten_properti WHERE konten_id = $1`, [id]);
-  for (const pid of properti_ids) {
-    await query(`INSERT INTO konten_properti (konten_id, properti_id) VALUES ($1, $2)`, [id, pid]);
-  }
-  return NextResponse.json({ id: Number(id) });
-}
-
-// Mulai dikerjakan lewat POST /api/konten/[id]/mulai (oleh PIC); to_do dihasilkan oleh plotting.
-const ALLOWED_STATUSES = ['done', 'cancelled'];
+const ALLOWED_STATUSES = ['to_do', 'on_progress', 'done', 'cancelled'];
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const { workflow_status } = await req.json();
+    const { workflow_status, user_id, reason } = await req.json();
     if (!ALLOWED_STATUSES.includes(workflow_status)) {
       return NextResponse.json({ error: 'Status tidak valid' }, { status: 400 });
     }
-    const rows = await query<{ id: number }>(`UPDATE konten SET workflow_status = $1 WHERE id = $2 RETURNING id`, [workflow_status, id]);
-    if (!rows.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    const user = await findUser(user_id);
+    if (!user) return NextResponse.json({ error: 'Pilih user terlebih dahulu' }, { status: 403 });
+    const current = await query<{ workflow_status: string }>(`SELECT workflow_status FROM konten WHERE id=$1`, [id]);
+    if (!current.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (workflow_status === 'on_progress' && current[0].workflow_status !== 'to_do') {
+      return NextResponse.json({ error: 'Konten hanya bisa dimulai dari status To-Do' }, { status: 400 });
+    }
+    if (workflow_status !== 'on_progress' && !APPROVAL_ROLES.includes(user.role)) {
+      return NextResponse.json({ error: 'Hanya Head dan Manager yang bisa melakukan aksi ini' }, { status: 403 });
+    }
+    const cancel = workflow_status === 'cancelled';
+    if (cancel && !canCancelKonten(current[0].workflow_status, user.role)) {
+      return NextResponse.json({ error: 'Konten tidak bisa dicancel pada status saat ini' }, { status: 400 });
+    }
+    if (cancel && !reason?.trim()) {
+      return NextResponse.json({ error: 'Alasan cancel wajib diisi' }, { status: 400 });
+    }
+    await query(`UPDATE konten SET workflow_status = $1 WHERE id = $2`, [workflow_status, id]);
+    await addLog(id, user.id,
+      workflow_status === 'on_progress' ? 'Mulai dikerjakan' : cancel ? 'Konten dicancel' : `Status diubah ke ${workflow_status}`,
+      cancel ? reason.trim().slice(0, 500) : null);
     return NextResponse.json({ ok: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
@@ -251,9 +225,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
+    const user = await findUser(req.nextUrl.searchParams.get('user_id'));
+    const current = await query(`SELECT 1 FROM konten WHERE id=$1`, [id]);
+    if (!current.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (!user || !canDeleteKonten(user.role)) {
+      return NextResponse.json({ error: 'Hanya Head dan Manager yang bisa menghapus' }, { status: 403 });
+    }
     await query(`DELETE FROM konten WHERE id = $1`, [id]);
     return NextResponse.json({ ok: true });
   } catch (err) {

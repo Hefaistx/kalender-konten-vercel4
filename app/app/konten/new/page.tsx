@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import LokasiPicker, { type LokasiValue } from '../../components/LokasiPicker';
-import { USER_ROLES } from '@/lib/pic-utils';
-import { tanggalTayangMinimal, wibDateStr, type KategoriKonten } from '@/lib/sla';
-import { useSimNowOr } from '@/lib/use-sim-now';
+import { toast } from '../../components/Toast';
+import { formatPicLabel } from '@/lib/pic-utils';
+import { USER_ROLES, USER_NAMES, CREATOR_ROLES, STAGES, TAHAP_LABELS, statusStepTitle } from '@/lib/workflow';
 
 type Option = { id: number; nama: string };
 type PicOption = { id: number; nama: string };
@@ -88,11 +88,8 @@ export default function NewKontenPage() {
   const router = useRouter();
   const [masters, setMasters] = useState<Record<string, Option[]>>({});
   const [jenisKontenList, setJenisKontenList] = useState<JenisKontenOption[]>([]);
-  const simNow = new Date(useSimNowOr());
-  const [kategori, setKategori] = useState<KategoriKonten>('sosmed');
-  const nonSosmed = kategori === 'non_sosmed';
   const [form, setForm] = useState({
-    tanggal_tayang: '', tanggal_produksi: '',
+    tanggal_produksi: '', tanggal_tayang: '',
     akun_id: '', jenis_konten_id: '', tipe_konten_id: '',
     pic_id: '',
     catatan: '', referensi_konten: '', materi: '',
@@ -102,10 +99,16 @@ export default function NewKontenPage() {
   const [lokasi, setLokasi] = useState<LokasiValue>({ tipe_lokasi: '', lokasi_kota: '', properti_ids: [] });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [userId, setUserId] = useState('');
+  const role = USER_ROLES[userId] ?? '';
+  const isStaff = role === 'tim_multimedia';
 
   useEffect(() => {
     const uid = localStorage.getItem('active_user_id') ?? '';
-    if (USER_ROLES[uid] === 'tim_sosmed') { router.replace('/konten'); return; }
+    if (!CREATOR_ROLES.includes(USER_ROLES[uid])) { router.replace('/konten'); return; }
+    setUserId(uid);
+    const onUserChanged = () => window.location.reload();
+    window.addEventListener('user-changed', onUserChanged);
 
     const entities = ['akun', 'platform', 'target-insight', 'tipe-konten'];
     Promise.all([
@@ -117,8 +120,20 @@ export default function NewKontenPage() {
       setMasters(m);
       setJenisKontenList(results[entities.length] as JenisKontenOption[]);
     }).catch(err => console.error('Gagal memuat master data:', err));
+    return () => window.removeEventListener('user-changed', onUserChanged);
   }, []);
 
+  const selectedJK = jenisKontenList.find(j => String(j.id) === form.jenis_konten_id);
+  const picOptions: PicOption[] = selectedJK?.pics ?? [];
+  // Staff hanya melihat jenis konten yang dia pegang, PIC terkunci ke dirinya.
+  const myName = USER_NAMES[userId] ?? '';
+  const myJenis = jenisKontenList.filter(j => j.pics.some(p => p.nama === myName));
+  const jenisOptions = isStaff ? myJenis : jenisKontenList;
+
+  useEffect(() => {
+    if (!isStaff || myJenis.length !== 1 || form.jenis_konten_id) return;
+    handleJenisKontenChange(String(myJenis[0].id));
+  });
 
   const platformList = masters['platform'] ?? [];
 
@@ -129,7 +144,9 @@ export default function NewKontenPage() {
   function handleJenisKontenChange(val: string) {
     const jk = jenisKontenList.find(j => String(j.id) === val);
     const stillValid = (jk?.pics ?? []).some(p => String(p.id) === form.pic_id);
-    setForm(f => ({ ...f, jenis_konten_id: val, pic_id: stillValid ? f.pic_id : '' }));
+    const mine = jk?.pics.find(p => p.nama === USER_NAMES[userId]);
+    const picId = isStaff ? (mine ? String(mine.id) : '') : null;
+    setForm(f => ({ ...f, jenis_konten_id: val, pic_id: picId ?? (stillValid ? f.pic_id : '') }));
   }
 
   function toggleTargetInsight(id: number) {
@@ -139,34 +156,12 @@ export default function NewKontenPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (!nonSosmed && !form.tanggal_tayang) return setError('Tanggal tayang wajib diisi');
+    if (!form.tanggal_tayang) return setError('Tanggal tayang wajib diisi');
     const missing: string[] = [];
-    if (nonSosmed) {
-      if (!form.jenis_konten_id) missing.push('Jenis Konten');
-      if (!form.pic_id) missing.push('PIC');
-      if (!form.tanggal_produksi) missing.push('Tanggal Produksi');
-      if (missing.length > 0) return setError(`Wajib dipilih: ${missing.join(', ')}`);
-      if (form.tanggal_tayang && form.tanggal_produksi > form.tanggal_tayang) return setError('Tanggal Produksi tidak boleh setelah Tanggal Target.');
-      const jk = jenisKontenList.find(j => String(j.id) === form.jenis_konten_id)?.nama ?? '';
-      setLoading(true);
-      const res = await fetch('/api/konten', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...form, kategori, tanggal_tayang: form.tanggal_tayang || null,
-          judul: [jk, form.tanggal_tayang || form.tanggal_produksi].filter(Boolean).join(' · '),
-          ...(lokasi.tipe_lokasi ? lokasi : {}),
-        }),
-      });
-      const data = await res.json();
-      setLoading(false);
-      if (!res.ok) return setError(data.error);
-      router.push(`/konten/${data.id}`);
-      return;
-    }
     if (!form.akun_id) missing.push('Akun');
     if (platformIds.length === 0) missing.push('Platform');
     if (!form.jenis_konten_id) missing.push('Jenis Konten');
+    if (!form.pic_id) missing.push('PIC');
     if (targetInsightIds.length === 0) missing.push('Target Insight');
     if (!lokasi.tipe_lokasi) {
       missing.push('Lokasi');
@@ -186,11 +181,13 @@ export default function NewKontenPage() {
     const res = await fetch('/api/konten', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, kategori, judul: autoJudul, platform_ids: platformIds, target_insight_ids: targetInsightIds, ...lokasi }),
+      body: JSON.stringify({ ...form, user_id: userId, judul: autoJudul, platform_ids: platformIds, target_insight_ids: targetInsightIds, ...lokasi }),
     });
     const data = await res.json();
     setLoading(false);
     if (!res.ok) return setError(data.error);
+    const approver = statusStepTitle(data.workflow_status);
+    toast(approver ? `Ide terkirim, menunggu approval ${TAHAP_LABELS[STAGES[data.workflow_status].tahap]}.` : 'Konten berhasil dibuat.');
     router.push(`/konten/${data.id}`);
   }
 
@@ -208,34 +205,12 @@ export default function NewKontenPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">Informasi Dasar</h2>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Kategori Konten" required>
-              <SelectWrapper>
-                <select className={selectCls} value={kategori} onChange={e => setKategori(e.target.value as KategoriKonten)}>
-                  <option value="sosmed">Sosmed</option>
-                  <option value="non_sosmed">Non-Sosmed</option>
-                </select>
-              </SelectWrapper>
+            <Field label="Tanggal Produksi">
+              <input type="date" className={inputCls} value={form.tanggal_produksi} onChange={e => set('tanggal_produksi', e.target.value)} />
             </Field>
-            {nonSosmed ? (
-              <>
-                <Field label="Tanggal Produksi" required>
-                  <input type="date" className={inputCls} min={wibDateStr(simNow)} max={form.tanggal_tayang || undefined}
-                    value={form.tanggal_produksi} onChange={e => set('tanggal_produksi', e.target.value)} />
-                </Field>
-                <Field label="Tanggal Target">
-                  <input type="date" className={inputCls} min={form.tanggal_produksi || wibDateStr(simNow)}
-                    value={form.tanggal_tayang} onChange={e => set('tanggal_tayang', e.target.value)} />
-                </Field>
-                <p className="text-xs text-slate-400 col-span-2 -mt-2">Konten Non-Sosmed tidak punya Jam Tayang, SLA, maupun publikasi. Tanggal Target opsional dan tanpa jam.</p>
-              </>
-            ) : (
-              <>
-                <Field label="Tanggal Tayang (rencana)" required>
-                  <input type="date" className={inputCls} min={tanggalTayangMinimal(simNow)} value={form.tanggal_tayang} onChange={e => set('tanggal_tayang', e.target.value)} />
-                </Field>
-                <p className="text-xs text-slate-400 col-span-2 -mt-2">Jam tayang diset Head Digital Marketing. Tanggal produksi diisi Head Multimedia saat plotting.</p>
-              </>
-            )}
+            <Field label="Tanggal Tayang" required>
+              <input type="date" className={inputCls} value={form.tanggal_tayang} onChange={e => set('tanggal_tayang', e.target.value)} />
+            </Field>
           </div>
         </div>
 
@@ -243,43 +218,47 @@ export default function NewKontenPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">Detail Konten</h2>
           <div className="grid grid-cols-2 gap-4">
-            {!nonSosmed && <Field label="Akun" required>
+            <Field label="Akun" required>
               <SelectWrapper>
                 <select className={selectCls} value={form.akun_id} onChange={e => set('akun_id', e.target.value)}>
                   <option value="">-- Pilih --</option>
                   {masters['akun']?.map(o => <option key={o.id} value={o.id}>{o.nama}</option>)}
                 </select>
               </SelectWrapper>
-            </Field>}
-            {!nonSosmed && <Field label="Platform" required>
+            </Field>
+            <Field label="Platform" required>
               <MultiSelectDropdown
                 options={platformList}
                 selectedIds={platformIds}
                 onChange={setPlatformIds}
                 placeholder="-- Pilih Platform --"
               />
-            </Field>}
+            </Field>
             <Field label="Jenis Konten" required>
               <SelectWrapper>
                 <select className={selectCls} value={form.jenis_konten_id} onChange={e => handleJenisKontenChange(e.target.value)}>
                   <option value="">-- Pilih --</option>
-                  {jenisKontenList.map(o => <option key={o.id} value={o.id}>{o.nama}</option>)}
+                  {jenisOptions.map(o => <option key={o.id} value={o.id}>{o.nama}</option>)}
                 </select>
               </SelectWrapper>
             </Field>
-            <Field label="PIC" required={nonSosmed}>
-              {nonSosmed ? (
-                <SelectWrapper>
-                  <select className={selectCls} value={form.pic_id} onChange={e => set('pic_id', e.target.value)}>
-                    <option value="">{form.jenis_konten_id ? '-- Pilih --' : 'Pilih Jenis Konten dulu'}</option>
-                    {(jenisKontenList.find(j => String(j.id) === form.jenis_konten_id)?.pics ?? []).map(p => <option key={p.id} value={p.id}>{p.nama}</option>)}
-                  </select>
-                </SelectWrapper>
-              ) : (
-                <p className="w-full border border-dashed border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-slate-50 text-slate-500">
-                  Diisi Head Multimedia saat plotting, setelah jam tayang ditetapkan.
-                </p>
-              )}
+            <Field label="PIC" required>
+              <SelectWrapper>
+                <select
+                  className={selectCls}
+                  value={form.pic_id}
+                  onChange={e => set('pic_id', e.target.value)}
+                  disabled={isStaff || !form.jenis_konten_id}
+                >
+                  <option value="">
+                    {form.jenis_konten_id
+                      ? picOptions.length > 0 ? '-- Pilih --' : '— Belum ada PIC —'
+                      : '-- Pilih jenis konten dahulu --'}
+                  </option>
+                  {picOptions.map(p => <option key={p.id} value={p.id}>{formatPicLabel(p.nama)}</option>)}
+                </select>
+              </SelectWrapper>
+              {isStaff && <p className="text-xs text-slate-400 mt-1">Otomatis nama Anda, hanya Head/Manager yang bisa mengganti.</p>}
             </Field>
             <Field label="Konten">
               <SelectWrapper>
@@ -291,7 +270,7 @@ export default function NewKontenPage() {
             </Field>
           </div>
 
-          {!nonSosmed && <Field label="Target Insight" required>
+          <Field label="Target Insight" required>
             <div className="flex flex-wrap gap-2 mt-0.5">
               {masters['target-insight']?.map(o => {
                 const checked = targetInsightIds.includes(o.id);
@@ -306,13 +285,13 @@ export default function NewKontenPage() {
                 );
               })}
             </div>
-          </Field>}
+          </Field>
         </div>
 
         {/* Lokasi */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">
-            {nonSosmed ? 'Lokasi / Properti (opsional)' : 'Lokasi Tayang'} {!nonSosmed && <span className="text-red-500 normal-case font-bold">*</span>}
+            Lokasi Tayang <span className="text-red-500 normal-case font-bold">*</span>
           </h2>
           <LokasiPicker value={lokasi} onChange={setLokasi} />
         </div>
@@ -336,10 +315,21 @@ export default function NewKontenPage() {
           </Field>
         </div>
 
+        {isStaff && myJenis.length === 0 && jenisKontenList.length > 0 && (
+          <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">Anda belum terdaftar sebagai PIC di jenis konten manapun. Minta didaftarkan dulu.</p>
+        )}
+        {role && (
+          <p className="text-sm text-slate-500">
+            {role === 'tim_multimedia' && 'Ide akan direview Head Digital Marketing, lalu Manager.'}
+            {role === 'head_dm' && 'Konten akan direview Manager.'}
+            {role === 'manager_smbd' && 'Konten langsung berstatus To-Do tanpa approval.'}
+          </p>
+        )}
+
         <div className="flex gap-3">
           <button type="submit" disabled={loading}
             className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm disabled:opacity-50 transition-colors">
-            {loading ? 'Menyimpan...' : 'Simpan Konten'}
+            {loading ? 'Menyimpan...' : role === 'manager_smbd' ? 'Simpan Konten' : 'Ajukan Ide'}
           </button>
           <button type="button" onClick={() => router.push('/konten')}
             className="px-6 py-2.5 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">

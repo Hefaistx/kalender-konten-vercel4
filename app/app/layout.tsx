@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Geist } from 'next/font/google';
 import './globals.css';
 import Sidebar from './components/Sidebar';
+import Toast from './components/Toast';
 
 const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] });
 
@@ -18,6 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <main className="flex-1 min-w-0 p-8 overflow-y-auto">
           {children}
         </main>
+        <Toast />
       </body>
     </html>
   );

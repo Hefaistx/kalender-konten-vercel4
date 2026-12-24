@@ -1,12 +1,11 @@
 INSERT INTO users (name, role) VALUES
-  ('Anggri Nugroho', 'tim_multimedia'),
-  ('Rahmat',         'tim_sosmed'),
-  ('Arif Hendrawan', 'tim_multimedia'),
-  ('Fadli Hartanto',    'manager_smbd'),
-  ('Ridlo S. Nugroho',  'head_multimedia'),
-  ('Saskia Ekky',       'head_dm'),
-  ('Ikhlash Agus Saputro', 'tim_multimedia'),
-  ('Galih Rian',           'tim_multimedia');
+  ('Anggri',         'tim_multimedia'),
+  ('Bagas',          'tim_multimedia'),
+  ('Rani',           'tim_multimedia'),
+  ('Putri',          'tim_sosmed'),
+  ('Sikin',          'tim_sosmed'),
+  ('Saskia Ekky',    'head_dm'),
+  ('Fadli Hartanto', 'manager_smbd');
 
 INSERT INTO master_akun (nama) VALUES
   ('DP'),
@@ -17,21 +16,19 @@ INSERT INTO master_platform (nama) VALUES
   ('Tiktok Ads');
 
 INSERT INTO master_pic (nama) VALUES
-  ('Anggri Nugroho'),
-  ('Arif Hendrawan'),
-  ('Ikhlash Agus Saputro'),
-  ('Galih Rian');
+  ('Anggri'),
+  ('Bagas'),
+  ('Rani');
 
 INSERT INTO master_jenis_konten (nama) VALUES
   ('Video Reel'),
   ('Desain Grafis');
 
--- Video Reel → Anggri Nugroho, Galih Rian
--- Desain Grafis → Arif Hendrawan, Ikhlash Agus Saputro
+-- Anggri: Video Reel saja, Bagas: Desain Grafis saja, Rani: keduanya
 INSERT INTO master_jenis_konten_pic (jenis_konten_id, pic_id)
 SELECT j.id, p.id FROM master_jenis_konten j, master_pic p
-WHERE (j.nama = 'Video Reel'    AND p.nama IN ('Anggri Nugroho', 'Galih Rian'))
-   OR (j.nama = 'Desain Grafis' AND p.nama IN ('Arif Hendrawan', 'Ikhlash Agus Saputro'));
+WHERE (j.nama = 'Video Reel'    AND p.nama IN ('Anggri', 'Rani'))
+   OR (j.nama = 'Desain Grafis' AND p.nama IN ('Bagas', 'Rani'));
 
 INSERT INTO master_target_insight (nama) VALUES
   ('CTA'),
@@ -129,36 +126,3 @@ INSERT INTO master_properti (nama, kota) VALUES
   ('DJURAGAN KAMAR LAMBUNG MANGKURAT',               'BANJARMASIN'),
   ('DJURAGAN KAMAR TASIK',                           'KABUPATEN BANTUL'),
   ('CAMPAGNA',                                       'KABUPATEN SLEMAN');
-
--- Service Level: jam simulasi dan master durasi (nilai awal dari dokumen konsep)
-INSERT INTO sim_clock (id, offset_seconds) VALUES (1, 0);
-
-INSERT INTO master_waktu_tahapan (tahapan, durasi_menit, updated_by) VALUES
-  ('head_multimedia', 15, 'Sistem'),
-  ('head_dm',         15, 'Sistem'),
-  ('manager_smbd',    15, 'Sistem'),
-  ('unggah',          15, 'Sistem');
-INSERT INTO master_waktu_notifikasi (jenis, menit_sebelum, aktif, updated_by) VALUES
-  ('produksi', 15, TRUE, 'Sistem'),
-  ('approval',  5, TRUE, 'Sistem'),
-  ('unggah',    5, TRUE, 'Sistem');
-
-INSERT INTO master_bobot_task (bobot, jenis_konten_id, durasi_menit, created_by, updated_by)
-SELECT b.bobot, j.id, b.durasi, 'Sistem', 'Sistem'
-FROM (VALUES
-  ('Video Reel',    'major', 180),
-  ('Video Reel',    'minor', 120),
-  ('Desain Grafis', 'major', 120),
-  ('Desain Grafis', 'minor',  60)
-) AS b(jenis, bobot, durasi)
-JOIN master_jenis_konten j ON j.nama = b.jenis;
-
-INSERT INTO master_durasi_revisi (tingkat, jenis_konten_id, durasi_menit, created_by, updated_by)
-SELECT r.tingkat, j.id, r.durasi, 'Sistem', 'Sistem'
-FROM (VALUES
-  ('Video Reel',    'Minor', 30),
-  ('Video Reel',    'Major', 60),
-  ('Desain Grafis', 'Minor', 30),
-  ('Desain Grafis', 'Major', 60)
-) AS r(jenis, tingkat, durasi)
-JOIN master_jenis_konten j ON j.nama = r.jenis;

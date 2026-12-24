@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { Pool } from '@neondatabase/serverless';
-import { buildDemoSeedSql } from '@/lib/demo-seed';
+import { Pool } from 'pg';
 
 export const maxDuration = 60;
 
 async function runInit() {
+  if (!/@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? '')) {
+    return NextResponse.json({ ok: false, error: 'Init hanya untuk database lokal' }, { status: 403 });
+  }
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
     const schema = readFileSync(join(process.cwd(), 'lib/schema.sql'), 'utf-8');
@@ -15,9 +17,7 @@ async function runInit() {
     // supaya jumlah round-trip ke DB minimal dan tidak kena function timeout di Vercel.
     await pool.query(schema);
     await pool.query(seed);
-    // Data demo untuk semua situasi, dihitung dari waktu reset (jam simulasi diset 12:00 WIB hari ini).
-    await pool.query(buildDemoSeedSql(new Date()));
-    return NextResponse.json({ ok: true, message: 'Database initialized and seeded (termasuk data demo).' });
+    return NextResponse.json({ ok: true, message: 'Database initialized and seeded.' });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });
