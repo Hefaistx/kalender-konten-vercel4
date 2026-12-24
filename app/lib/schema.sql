@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS konten_log CASCADE;
 DROP TABLE IF EXISTS konten_platform CASCADE;
 DROP TABLE IF EXISTS konten_target_insights CASCADE;
 DROP TABLE IF EXISTS konten_properti CASCADE;
@@ -81,6 +82,7 @@ CREATE TABLE konten (
   materi TEXT,
   catatan TEXT,
   link_konten TEXT,
+  created_by INT REFERENCES users(id),
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -126,10 +128,21 @@ CREATE TABLE konten_approvals (
   konten_id        INT REFERENCES konten(id) ON DELETE CASCADE,
   approver_user_id INT REFERENCES users(id),
   submission_id    INT REFERENCES konten_link_submissions(id),
+  fase             VARCHAR(10) NOT NULL DEFAULT 'hasil',
   tahap            INT,
   tipe             VARCHAR(30) NOT NULL,
   action           VARCHAR(10) NOT NULL,
   alasan           TEXT,
   foto_revisi      TEXT,
+  snapshot         JSONB,
   created_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE konten_log (
+  id         SERIAL PRIMARY KEY,
+  konten_id  INT REFERENCES konten(id) ON DELETE CASCADE,
+  user_id    INT REFERENCES users(id),
+  aksi       VARCHAR(100) NOT NULL,
+  catatan    TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );

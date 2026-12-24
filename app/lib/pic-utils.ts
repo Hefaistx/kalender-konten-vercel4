@@ -1,46 +1,26 @@
-export const PIC_JABATAN: Record<string, string> = {
-  Anggri: 'Tim Multimedia',
-  Putri: 'Tim Sosmed',
-  Sikin: 'Tim Sosmed',
-};
+import { STAFF_NAMES, USERS, PENDING_HASIL, REJECTED_HASIL, REJECTED_IDE } from './workflow';
 
-const USER_JABATAN: Record<string, string> = {
-  ...PIC_JABATAN,
-  'Ridlo S. Nugroho': 'Head Multimedia',
-  'Saskia Ekky': 'Head Digital Marketing',
-  'Fadli Hartanto': 'Manager SMBD',
-};
+export { USER_NAMES, APPROVAL_ROLES, canEditKonten, canDeleteKonten, canCancelKonten } from './workflow';
 
-export const USER_NAMES: Record<string, string> = {
-  '1': 'Anggri', '2': 'Putri', '3': 'Sikin', '4': 'Fadli Hartanto', '5': 'Ridlo S. Nugroho', '6': 'Saskia Ekky',
-};
+export const PIC_JABATAN: Record<string, string> = Object.fromEntries(STAFF_NAMES.map(n => [n, 'Tim Multimedia']));
 
-export const APPROVAL_ROLES = ['head_multimedia', 'head_dm', 'manager_smbd'];
+const USER_JABATAN: Record<string, string> = Object.fromEntries(USERS.map(u => [u.name, u.label]));
 
-export const STAGE_BY_ROLE: Record<string, { tahap: number; pending: string; rejected: string; label: string }> = {
-  head_multimedia: { tahap: 1, pending: 'pending_head_multimedia', rejected: 'rejected_head_multimedia', label: 'Head Multimedia' },
-  head_dm: { tahap: 2, pending: 'pending_head_dm', rejected: 'rejected_head_dm', label: 'Head Digital Marketing' },
-  manager_smbd: { tahap: 3, pending: 'pending_manager_smbd', rejected: 'rejected_manager_smbd', label: 'Manager SMBD' },
+export const STAGE_BY_ROLE: Record<string, { label: string }> = {
+  head_dm: { label: 'Head Digital Marketing' },
+  manager_smbd: { label: 'MANAGER PROMO & MARKETING' },
 };
 
 export function isRejectedStatus(status: string): boolean {
-  return status.startsWith('rejected_');
+  return REJECTED_HASIL.includes(status) || REJECTED_IDE.includes(status);
 }
 
 export function isPendingApprovalStatus(status: string): boolean {
-  return status === 'pending_head_multimedia' || status === 'pending_head_dm' || status === 'pending_manager_smbd';
+  return PENDING_HASIL.includes(status);
 }
 
 export function canSubmitLink(status: string): boolean {
-  return status === 'on_progress' || isRejectedStatus(status) || isPendingApprovalStatus(status);
-}
-
-export function canEditKonten(status: string): boolean {
-  return status === 'to_do' || status === 'on_progress';
-}
-
-export function canDeleteKonten(status: string): boolean {
-  return status !== 'done';
+  return status === 'on_progress' || REJECTED_HASIL.includes(status) || PENDING_HASIL.includes(status);
 }
 
 export function formatPicLabel(nama: string | null | undefined): string {

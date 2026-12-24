@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import LokasiPicker, { type LokasiValue } from '../../components/LokasiPicker';
+import { toast } from '../../components/Toast';
 import { formatPicLabel } from '@/lib/pic-utils';
+import { USER_ROLES, USER_NAMES, CREATOR_ROLES, STAGES, TAHAP_LABELS, statusStepTitle } from '@/lib/workflow';
 
 type Option = { id: number; nama: string };
 type PicOption = { id: number; nama: string };
@@ -97,11 +99,16 @@ export default function NewKontenPage() {
   const [lokasi, setLokasi] = useState<LokasiValue>({ tipe_lokasi: '', lokasi_kota: '', properti_ids: [] });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [userId, setUserId] = useState('');
+  const role = USER_ROLES[userId] ?? '';
+  const isStaff = role === 'tim_multimedia';
 
   useEffect(() => {
-    const USER_ROLES: Record<string, string> = { '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm' };
     const uid = localStorage.getItem('active_user_id') ?? '';
-    if (USER_ROLES[uid] === 'tim_sosmed') { router.replace('/konten'); return; }
+    if (!CREATOR_ROLES.includes(USER_ROLES[uid])) { router.replace('/konten'); return; }
+    setUserId(uid);
+    const onUserChanged = () => window.location.reload();
+    window.addEventListener('user-changed', onUserChanged);
 
     const entities = ['akun', 'platform', 'target-insight', 'tipe-konten'];
     Promise.all([
@@ -113,10 +120,20 @@ export default function NewKontenPage() {
       setMasters(m);
       setJenisKontenList(results[entities.length] as JenisKontenOption[]);
     }).catch(err => console.error('Gagal memuat master data:', err));
+    return () => window.removeEventListener('user-changed', onUserChanged);
   }, []);
 
   const selectedJK = jenisKontenList.find(j => String(j.id) === form.jenis_konten_id);
   const picOptions: PicOption[] = selectedJK?.pics ?? [];
+  // Staff hanya melihat jenis konten yang dia pegang, PIC terkunci ke dirinya.
+  const myName = USER_NAMES[userId] ?? '';
+  const myJenis = jenisKontenList.filter(j => j.pics.some(p => p.nama === myName));
+  const jenisOptions = isStaff ? myJenis : jenisKontenList;
+
+  useEffect(() => {
+    if (!isStaff || myJenis.length !== 1 || form.jenis_konten_id) return;
+    handleJenisKontenChange(String(myJenis[0].id));
+  });
 
   const platformList = masters['platform'] ?? [];
 
@@ -127,7 +144,9 @@ export default function NewKontenPage() {
   function handleJenisKontenChange(val: string) {
     const jk = jenisKontenList.find(j => String(j.id) === val);
     const stillValid = (jk?.pics ?? []).some(p => String(p.id) === form.pic_id);
-    setForm(f => ({ ...f, jenis_konten_id: val, pic_id: stillValid ? f.pic_id : '' }));
+    const mine = jk?.pics.find(p => p.nama === USER_NAMES[userId]);
+    const picId = isStaff ? (mine ? String(mine.id) : '') : null;
+    setForm(f => ({ ...f, jenis_konten_id: val, pic_id: picId ?? (stillValid ? f.pic_id : '') }));
   }
 
   function toggleTargetInsight(id: number) {
@@ -162,11 +181,13 @@ export default function NewKontenPage() {
     const res = await fetch('/api/konten', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, judul: autoJudul, platform_ids: platformIds, target_insight_ids: targetInsightIds, ...lokasi }),
+      body: JSON.stringify({ ...form, user_id: userId, judul: autoJudul, platform_ids: platformIds, target_insight_ids: targetInsightIds, ...lokasi }),
     });
     const data = await res.json();
     setLoading(false);
     if (!res.ok) return setError(data.error);
+    const approver = statusStepTitle(data.workflow_status);
+    toast(approver ? `Ide terkirim, menunggu approval ${TAHAP_LABELS[STAGES[data.workflow_status].tahap]}.` : 'Konten berhasil dibuat.');
     router.push(`/konten/${data.id}`);
   }
 
@@ -217,7 +238,7 @@ export default function NewKontenPage() {
               <SelectWrapper>
                 <select className={selectCls} value={form.jenis_konten_id} onChange={e => handleJenisKontenChange(e.target.value)}>
                   <option value="">-- Pilih --</option>
-                  {jenisKontenList.map(o => <option key={o.id} value={o.id}>{o.nama}</option>)}
+                  {jenisOptions.map(o => <option key={o.id} value={o.id}>{o.nama}</option>)}
                 </select>
               </SelectWrapper>
             </Field>
@@ -227,7 +248,7 @@ export default function NewKontenPage() {
                   className={selectCls}
                   value={form.pic_id}
                   onChange={e => set('pic_id', e.target.value)}
-                  disabled={!form.jenis_konten_id}
+                  disabled={isStaff || !form.jenis_konten_id}
                 >
                   <option value="">
                     {form.jenis_konten_id
@@ -237,6 +258,7 @@ export default function NewKontenPage() {
                   {picOptions.map(p => <option key={p.id} value={p.id}>{formatPicLabel(p.nama)}</option>)}
                 </select>
               </SelectWrapper>
+              {isStaff && <p className="text-xs text-slate-400 mt-1">Otomatis nama Anda, hanya Head/Manager yang bisa mengganti.</p>}
             </Field>
             <Field label="Konten">
               <SelectWrapper>
@@ -293,10 +315,21 @@ export default function NewKontenPage() {
           </Field>
         </div>
 
+        {isStaff && myJenis.length === 0 && jenisKontenList.length > 0 && (
+          <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">Anda belum terdaftar sebagai PIC di jenis konten manapun. Minta didaftarkan dulu.</p>
+        )}
+        {role && (
+          <p className="text-sm text-slate-500">
+            {role === 'tim_multimedia' && 'Ide akan direview Head Digital Marketing, lalu Manager.'}
+            {role === 'head_dm' && 'Konten akan direview Manager.'}
+            {role === 'manager_smbd' && 'Konten langsung berstatus To-Do tanpa approval.'}
+          </p>
+        )}
+
         <div className="flex gap-3">
           <button type="submit" disabled={loading}
             className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm disabled:opacity-50 transition-colors">
-            {loading ? 'Menyimpan...' : 'Simpan Konten'}
+            {loading ? 'Menyimpan...' : role === 'manager_smbd' ? 'Simpan Konten' : 'Ajukan Ide'}
           </button>
           <button type="button" onClick={() => router.push('/konten')}
             className="px-6 py-2.5 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">

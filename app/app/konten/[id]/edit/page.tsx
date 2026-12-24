@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import LokasiPicker, { type LokasiValue } from '../../../components/LokasiPicker';
+import { toast } from '../../../components/Toast';
 import { formatPicLabel } from '@/lib/pic-utils';
+import { USER_ROLES, REJECTED_IDE, canEditKonten, STAGES, TAHAP_LABELS } from '@/lib/workflow';
 
 type Option = { id: number; nama: string };
 type PicOption = { id: number; nama: string };
@@ -99,6 +101,10 @@ export default function EditKontenPage() {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [userId, setUserId] = useState('');
+  const [info, setInfo] = useState<{ status: string; reason: string; picName: string }>({ status: '', reason: '', picName: '' });
+  const isStaff = USER_ROLES[userId] === 'tim_multimedia';
+  const isRevisi = REJECTED_IDE.includes(info.status);
 
   useEffect(() => {
     const entities = ['akun', 'platform', 'target-insight', 'tipe-konten'];
@@ -129,6 +135,14 @@ export default function EditKontenPage() {
         lokasi_kota: konten.lokasi_kota ?? '',
         properti_ids: (konten.properti ?? []).map((p: { id: number }) => p.id),
       });
+      const uid = localStorage.getItem('active_user_id') ?? '';
+      if (!canEditKonten(konten.workflow_status, USER_ROLES[uid] ?? '', String(konten.created_by) === uid)) {
+        router.replace(`/konten/${id}`);
+        return;
+      }
+      setUserId(uid);
+      const lastReject = [...(konten.approvals ?? [])].reverse().find((a: { action: string }) => a.action === 'reject');
+      setInfo({ status: konten.workflow_status, reason: lastReject?.alasan ?? '', picName: konten.pic_name ?? '' });
       setReady(true);
     }).catch(err => console.error('Gagal memuat data:', err));
   }, [id]);
@@ -179,11 +193,13 @@ export default function EditKontenPage() {
     const res = await fetch(`/api/konten/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, judul: autoJudul, platform_ids: platformIds, target_insight_ids: targetInsightIds, ...lokasi }),
+      body: JSON.stringify({ ...form, user_id: userId, judul: autoJudul, platform_ids: platformIds, target_insight_ids: targetInsightIds, ...lokasi }),
     });
     const data = await res.json();
     setLoading(false);
     if (!res.ok) return setError(data.error ?? 'Gagal menyimpan');
+    const stage = STAGES[data.workflow_status];
+    toast(isRevisi && stage ? `Ide diajukan ulang, menunggu approval ${TAHAP_LABELS[stage.tahap]}.` : 'Konten berhasil diperbarui.');
     router.push(`/konten/${id}`);
   }
 
@@ -201,7 +217,13 @@ export default function EditKontenPage() {
           <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /></svg>
           Kembali
         </button>
-        <h1 className="text-2xl font-bold text-slate-900">Edit Konten</h1>
+        <h1 className="text-2xl font-bold text-slate-900">{isRevisi ? 'Revisi Ide Konten' : 'Edit Konten'}</h1>
+        {isRevisi && info.reason && (
+          <div className="mt-3 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
+            <strong>Ide ditolak:</strong> &quot;{info.reason}&quot;
+            <p className="text-xs mt-1">Perbaiki datanya, lalu klik <strong>Simpan &amp; Ajukan Ulang</strong>. Approval mengulang dari tahap pertama.</p>
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -241,7 +263,7 @@ export default function EditKontenPage() {
               <SelectWrapper>
                 <select className={selectCls} value={form.jenis_konten_id} onChange={e => handleJenisKontenChange(e.target.value)}>
                   <option value="">-- Pilih --</option>
-                  {jenisKontenList.map(o => <option key={o.id} value={o.id}>{o.nama}</option>)}
+                  {(isStaff ? jenisKontenList.filter(j => j.pics.some(p => p.nama === info.picName)) : jenisKontenList).map(o => <option key={o.id} value={o.id}>{o.nama}</option>)}
                 </select>
               </SelectWrapper>
             </Field>
@@ -251,7 +273,7 @@ export default function EditKontenPage() {
                   className={selectCls}
                   value={form.pic_id}
                   onChange={e => set('pic_id', e.target.value)}
-                  disabled={!form.jenis_konten_id}
+                  disabled={isStaff || !form.jenis_konten_id}
                 >
                   <option value="">
                     {form.jenis_konten_id
@@ -329,7 +351,7 @@ export default function EditKontenPage() {
         <div className="flex gap-3">
           <button type="submit" disabled={loading}
             className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm disabled:opacity-50 transition-colors">
-            {loading ? 'Menyimpan...' : 'Simpan Perubahan'}
+            {loading ? 'Menyimpan...' : isRevisi ? 'Simpan & Ajukan Ulang' : 'Simpan Perubahan'}
           </button>
           <button type="button" onClick={() => router.back()}
             className="px-6 py-2.5 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">

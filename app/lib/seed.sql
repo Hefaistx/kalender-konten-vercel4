@@ -1,10 +1,11 @@
 INSERT INTO users (name, role) VALUES
-  ('Anggri', 'tim_multimedia'),
-  ('Putri',  'tim_sosmed'),
-  ('Sikin',  'tim_sosmed'),
-  ('Fadli Hartanto',    'manager_smbd'),
-  ('Ridlo S. Nugroho',  'head_multimedia'),
-  ('Saskia Ekky',       'head_dm');
+  ('Anggri',         'tim_multimedia'),
+  ('Bagas',          'tim_multimedia'),
+  ('Rani',           'tim_multimedia'),
+  ('Putri',          'tim_sosmed'),
+  ('Sikin',          'tim_sosmed'),
+  ('Saskia Ekky',    'head_dm'),
+  ('Fadli Hartanto', 'manager_smbd');
 
 INSERT INTO master_akun (nama) VALUES
   ('DP'),
@@ -16,19 +17,18 @@ INSERT INTO master_platform (nama) VALUES
 
 INSERT INTO master_pic (nama) VALUES
   ('Anggri'),
-  ('Putri'),
-  ('Sikin');
+  ('Bagas'),
+  ('Rani');
 
 INSERT INTO master_jenis_konten (nama) VALUES
   ('Video Reel'),
   ('Desain Grafis');
 
--- Video Reel → Anggri (pic id 1)
--- Desain Grafis → Putri (pic id 2), Sikin (pic id 3)
+-- Anggri: Video Reel saja, Bagas: Desain Grafis saja, Rani: keduanya
 INSERT INTO master_jenis_konten_pic (jenis_konten_id, pic_id)
 SELECT j.id, p.id FROM master_jenis_konten j, master_pic p
-WHERE (j.nama = 'Video Reel'    AND p.nama = 'Anggri')
-   OR (j.nama = 'Desain Grafis' AND p.nama IN ('Putri', 'Sikin'));
+WHERE (j.nama = 'Video Reel'    AND p.nama IN ('Anggri', 'Rani'))
+   OR (j.nama = 'Desain Grafis' AND p.nama IN ('Bagas', 'Rani'));
 
 INSERT INTO master_target_insight (nama) VALUES
   ('CTA'),

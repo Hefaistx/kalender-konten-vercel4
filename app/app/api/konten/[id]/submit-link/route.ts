@@ -1,17 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { PENDING_HASIL, REJECTED_HASIL } from '@/lib/workflow';
 
-const SUBMITTABLE_STATUSES = new Set([
-  'on_progress', 'rejected_head_multimedia', 'rejected_head_dm', 'rejected_manager_smbd',
-]);
+const SUBMITTABLE_STATUSES = new Set(['on_progress', ...REJECTED_HASIL]);
 
-const PENDING_STATUSES = new Set([
-  'pending_head_multimedia', 'pending_head_dm', 'pending_manager_smbd',
-]);
+const PENDING_STATUSES = new Set(PENDING_HASIL);
 
-// Reject di tahap manapun mengembalikan proses ke tahap 1 (Head Multimedia) saat submit ulang.
+// Reject di tahap manapun mengembalikan proses ke tahap 1 (Head Digital Marketing) saat submit ulang.
 const SUBMIT_TAHAP = 1;
-const SUBMIT_STATUS = 'pending_head_multimedia';
+const SUBMIT_STATUS = 'pending_head_dm';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {

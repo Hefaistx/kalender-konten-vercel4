@@ -3,21 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { USERS, USER_ROLES, APPROVAL_ROLES } from '@/lib/workflow';
 
-const USERS = [
-  { id: 1, name: 'Anggri',         label: 'Tim Multimedia',        initials: 'AG', color: 'bg-blue-500' },
-  { id: 2, name: 'Putri',          label: 'Tim Sosmed',            initials: 'PT', color: 'bg-emerald-500' },
-  { id: 3, name: 'Sikin',          label: 'Tim Sosmed',            initials: 'SK', color: 'bg-violet-500' },
-  { id: 4, name: 'Fadli Hartanto',     label: 'Manager SMBD',          initials: 'FH', color: 'bg-amber-500' },
-  { id: 5, name: 'Ridlo S. Nugroho',   label: 'Head Multimedia',       initials: 'RN', color: 'bg-rose-500' },
-  { id: 6, name: 'Saskia Ekky',        label: 'Head Digital Marketing', initials: 'SE', color: 'bg-cyan-600' },
-];
-
-const USER_ROLES: Record<number, string> = {
-  1: 'tim_multimedia', 2: 'tim_sosmed', 3: 'tim_sosmed', 4: 'manager_smbd', 5: 'head_multimedia', 6: 'head_dm',
-};
-
-const APPROVAL_ROLES = ['head_multimedia', 'head_dm', 'manager_smbd'];
 
 const NAV_BASE = [
   {

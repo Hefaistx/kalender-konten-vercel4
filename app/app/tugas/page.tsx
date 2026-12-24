@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
 import { formatPicLabel, formatKontenKode, APPROVAL_ROLES, STAGE_BY_ROLE } from '@/lib/pic-utils';
+import { USER_ROLES, PENDING_IDE, REJECTED_IDE, PENDING_HASIL, REJECTED_HASIL } from '@/lib/workflow';
 
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -46,21 +47,14 @@ function buildPlatformStr(platform: string | null, tipe: string | null): string 
   return platform.split(', ').map(p => `${p} - ${label}`).join(', ');
 }
 
-const USER_MAP: Record<string, string> = {
-  '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
-};
+const USER_MAP = USER_ROLES;
 
 const ROLE_STATUSES: Record<string, string[]> = {
-  head_multimedia: ['pending_head_multimedia'],
-  head_dm: ['pending_head_dm'],
-  manager_smbd: ['pending_manager_smbd'],
+  head_dm: ['pending_ide_head_dm', 'pending_head_dm'],
+  manager_smbd: ['pending_ide_manager', 'pending_manager_smbd'],
 };
 
-const ALL_PROSES_STATUSES = [
-  'pending_head_multimedia', 'rejected_head_multimedia',
-  'pending_head_dm', 'rejected_head_dm',
-  'pending_manager_smbd', 'rejected_manager_smbd',
-];
+const ALL_PROSES_STATUSES = [...PENDING_IDE, ...REJECTED_IDE, ...PENDING_HASIL, ...REJECTED_HASIL];
 
 function buildLokasiStr(tipe: string | null, kota: string | null, properti_nama: string | null): string {
   if (!tipe) return '-';
@@ -247,7 +241,7 @@ export default function ApprovalPage() {
           </svg>
         </div>
         <p className="font-semibold text-slate-700">Akses Ditolak</p>
-        <p className="text-sm text-slate-400 mt-1">Halaman ini hanya untuk Head Multimedia, Head Digital Marketing, dan Manager SMBD.</p>
+        <p className="text-sm text-slate-400 mt-1">Halaman ini hanya untuk Head Digital Marketing dan Manager SMBD.</p>
       </div>
     );
   }
@@ -407,9 +401,7 @@ export default function ApprovalPage() {
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">PIC</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Lokasi</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider whitespace-nowrap">Target Insight</th>
-                {approvalTab === 'semua-proses' && (
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
-                )}
+                <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider">Status</th>
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right">Aksi</th>
               </tr>
             </thead>
@@ -426,9 +418,7 @@ export default function ApprovalPage() {
                   <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">{formatPicLabel(k.pic_name)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[120px] truncate">{buildLokasiStr(k.tipe_lokasi, k.lokasi_kota, k.properti_nama)}</td>
                   <td className="px-4 py-3.5 text-slate-600 max-w-[130px] truncate">{k.target_insight_nama ?? '-'}</td>
-                  {approvalTab === 'semua-proses' && (
-                    <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
-                  )}
+                  <td className="px-4 py-3.5"><StatusBadge status={k.workflow_status} /></td>
                   <td className="px-4 py-3.5 text-right">
                     <Link
                       href={`/konten/${k.id}`}

@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { Pool } from '@neondatabase/serverless';
+import { Pool } from 'pg';
 
 export const maxDuration = 60;
 
 async function runInit() {
+  if (!/@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? '')) {
+    return NextResponse.json({ ok: false, error: 'Init hanya untuk database lokal' }, { status: 403 });
+  }
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
     const schema = readFileSync(join(process.cwd(), 'lib/schema.sql'), 'utf-8');

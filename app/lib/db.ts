@@ -1,4 +1,7 @@
-import { Pool } from '@neondatabase/serverless';
+import { Pool, types } from 'pg';
+
+// DATE dibaca apa adanya (YYYY-MM-DD) supaya tidak mundur sehari karena zona waktu.
+types.setTypeParser(types.builtins.DATE, v => v);
 
 let pool: Pool | null = null;
 

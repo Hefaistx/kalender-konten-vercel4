@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { STAGES } from '@/lib/workflow';
+import { buildSnapshot } from '@/lib/snapshot';
 
-const STAGES: Record<string, { role: string; tahap: number; pendingStatus: string; rejectedStatus: string; nextOnApprove: string }> = {
-  pending_head_multimedia: { role: 'head_multimedia', tahap: 1, pendingStatus: 'pending_head_multimedia', rejectedStatus: 'rejected_head_multimedia', nextOnApprove: 'pending_head_dm' },
-  pending_head_dm: { role: 'head_dm', tahap: 2, pendingStatus: 'pending_head_dm', rejectedStatus: 'rejected_head_dm', nextOnApprove: 'pending_manager_smbd' },
-  pending_manager_smbd: { role: 'manager_smbd', tahap: 3, pendingStatus: 'pending_manager_smbd', rejectedStatus: 'rejected_manager_smbd', nextOnApprove: 'waiting_publish' },
-};
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -37,18 +34,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: 'Anda tidak berwenang melakukan approval pada tahap ini' }, { status: 403 });
     }
 
-    const lastSubmission = await query<{ id: number }>(
-      `SELECT id FROM konten_link_submissions WHERE konten_id=$1 ORDER BY created_at DESC LIMIT 1`,
-      [id]
-    );
+    const lastSubmission = stage.fase === 'hasil'
+      ? await query<{ id: number }>(`SELECT id FROM konten_link_submissions WHERE konten_id=$1 ORDER BY created_at DESC LIMIT 1`, [id])
+      : [];
     const submissionId = lastSubmission.length ? lastSubmission[0].id : null;
 
-    const newStatus = action === 'approve' ? stage.nextOnApprove : stage.rejectedStatus;
+    const newStatus = action === 'approve' ? stage.next : stage.rejected;
 
     await query(
-      `INSERT INTO konten_approvals (konten_id, approver_user_id, submission_id, tahap, tipe, action, alasan, foto_revisi)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [id, approver_user_id, submissionId, stage.tahap, stage.role, action, alasan || null, foto_revisi || null]
+      `INSERT INTO konten_approvals (konten_id, approver_user_id, submission_id, tahap, tipe, action, alasan, foto_revisi, fase, snapshot)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [id, approver_user_id, submissionId, stage.tahap, stage.role, action, alasan || null, foto_revisi || null, stage.fase,
+        action === 'reject' && stage.fase === 'ide' ? JSON.stringify(await buildSnapshot(id)) : null]
     );
 
     await query(`UPDATE konten SET workflow_status=$1 WHERE id=$2`, [newStatus, id]);

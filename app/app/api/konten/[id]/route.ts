@@ -1,5 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { APPROVAL_ROLES, REJECTED_IDE, canCancelKonten, canDeleteKonten, canEditKonten, initialIdeStatus } from '@/lib/workflow';
+
+async function findUser(userId: unknown) {
+  const rows = await query<{ id: number; name: string; role: string }>(`SELECT id, name, role FROM users WHERE id=$1`, [Number(userId) || 0]);
+  return rows[0] ?? null;
+}
+
+function addLog(kontenId: string, userId: number, aksi: string, catatan: string | null = null) {
+  return query(`INSERT INTO konten_log (konten_id, user_id, aksi, catatan) VALUES ($1,$2,$3,$4)`, [kontenId, userId, aksi, catatan]);
+}
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -71,7 +81,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       WHERE kls.konten_id = $1 ORDER BY kls.created_at
     `, [id]);
 
-    return NextResponse.json({ ...rows[0], platform_ids, platforms, target_insights: targetInsights, properti, uploads, approvals, link_submissions: linkSubmissions });
+    const logs = await query(`
+      SELECT l.*, u.name AS user_name
+      FROM konten_log l
+      LEFT JOIN users u ON u.id = l.user_id
+      WHERE l.konten_id = $1 ORDER BY l.created_at
+    `, [id]);
+
+    return NextResponse.json({ ...rows[0], logs, platform_ids, platforms, target_insights: targetInsights, properti, uploads, approvals, link_submissions: linkSubmissions });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });
@@ -88,8 +105,25 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       target_insight_ids = [],
       catatan, tipe_lokasi, lokasi_kota,
       referensi_konten, materi, properti_ids = [],
-      pic_id,
+      user_id,
     } = body;
+    let { pic_id } = body;
+
+    const user = await findUser(user_id);
+    const current = await query<{ workflow_status: string; created_by: number | null; pic_id: number | null }>(
+      `SELECT workflow_status, created_by, pic_id FROM konten WHERE id=$1`, [id]
+    );
+    if (!current.length) return NextResponse.json({ error: 'Konten tidak ditemukan' }, { status: 404 });
+    const before = current[0];
+    if (!user || !canEditKonten(before.workflow_status, user.role, before.created_by === user.id)) {
+      return NextResponse.json({ error: 'Anda tidak bisa mengedit konten pada status ini' }, { status: 403 });
+    }
+    const resubmit = REJECTED_IDE.includes(before.workflow_status);
+    if (user.role === 'tim_multimedia') {
+      const own = await query(`SELECT 1 FROM master_jenis_konten_pic WHERE pic_id=$1 AND jenis_konten_id=$2`, [before.pic_id, jenis_konten_id || 0]);
+      if (!own.length) return NextResponse.json({ error: 'Anda belum terdaftar sebagai PIC untuk jenis konten ini' }, { status: 400 });
+      pic_id = before.pic_id;
+    }
 
     if (!judul?.trim() || !tanggal_tayang) {
       return NextResponse.json({ error: 'Judul dan tanggal tayang wajib diisi' }, { status: 400 });
@@ -141,7 +175,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       await query(`INSERT INTO konten_properti (konten_id, properti_id) VALUES ($1, $2)`, [id, pid]);
     }
 
-    return NextResponse.json({ id: Number(id) });
+    if (resubmit) {
+      await query(`UPDATE konten SET workflow_status=$1 WHERE id=$2`, [initialIdeStatus(user.role), id]);
+    }
+    await addLog(id, user.id, resubmit ? 'Ide direvisi dan diajukan ulang' : 'Konten diedit');
+
+    const [saved] = await query<{ workflow_status: string }>(`SELECT workflow_status FROM konten WHERE id=$1`, [id]);
+    return NextResponse.json({ id: Number(id), workflow_status: saved.workflow_status });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
     return NextResponse.json({ error: msg }, { status: 500 });
@@ -153,12 +193,31 @@ const ALLOWED_STATUSES = ['to_do', 'on_progress', 'done', 'cancelled'];
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const { workflow_status } = await req.json();
+    const { workflow_status, user_id, reason } = await req.json();
     if (!ALLOWED_STATUSES.includes(workflow_status)) {
       return NextResponse.json({ error: 'Status tidak valid' }, { status: 400 });
     }
-    const rows = await query<{ id: number }>(`UPDATE konten SET workflow_status = $1 WHERE id = $2 RETURNING id`, [workflow_status, id]);
-    if (!rows.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    const user = await findUser(user_id);
+    if (!user) return NextResponse.json({ error: 'Pilih user terlebih dahulu' }, { status: 403 });
+    const current = await query<{ workflow_status: string }>(`SELECT workflow_status FROM konten WHERE id=$1`, [id]);
+    if (!current.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (workflow_status === 'on_progress' && current[0].workflow_status !== 'to_do') {
+      return NextResponse.json({ error: 'Konten hanya bisa dimulai dari status To-Do' }, { status: 400 });
+    }
+    if (workflow_status !== 'on_progress' && !APPROVAL_ROLES.includes(user.role)) {
+      return NextResponse.json({ error: 'Hanya Head dan Manager yang bisa melakukan aksi ini' }, { status: 403 });
+    }
+    const cancel = workflow_status === 'cancelled';
+    if (cancel && !canCancelKonten(current[0].workflow_status, user.role)) {
+      return NextResponse.json({ error: 'Konten tidak bisa dicancel pada status saat ini' }, { status: 400 });
+    }
+    if (cancel && !reason?.trim()) {
+      return NextResponse.json({ error: 'Alasan cancel wajib diisi' }, { status: 400 });
+    }
+    await query(`UPDATE konten SET workflow_status = $1 WHERE id = $2`, [workflow_status, id]);
+    await addLog(id, user.id,
+      workflow_status === 'on_progress' ? 'Mulai dikerjakan' : cancel ? 'Konten dicancel' : `Status diubah ke ${workflow_status}`,
+      cancel ? reason.trim().slice(0, 500) : null);
     return NextResponse.json({ ok: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Internal server error';
@@ -166,9 +225,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
+    const user = await findUser(req.nextUrl.searchParams.get('user_id'));
+    const current = await query(`SELECT 1 FROM konten WHERE id=$1`, [id]);
+    if (!current.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (!user || !canDeleteKonten(user.role)) {
+      return NextResponse.json({ error: 'Hanya Head dan Manager yang bisa menghapus' }, { status: 403 });
+    }
     await query(`DELETE FROM konten WHERE id = $1`, [id]);
     return NextResponse.json({ ok: true });
   } catch (err) {

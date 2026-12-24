@@ -1,13 +1,13 @@
 'use client';
 
-import { Fragment, useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import StatusBadge from '../../components/StatusBadge';
-import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
-
-const USER_ROLES: Record<string, string> = {
-  '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm',
-};
+import CancelModal from '../../components/CancelModal';
+import ApprovalSummary, { SnapshotButton, SnapshotPanel, type Attempt, type Snapshot, type Stage } from '../../components/ApprovalSummary';
+import { toast } from '../../components/Toast';
+import { formatPicLabel, formatUserLabel, formatKontenKode, USER_NAMES, STAGE_BY_ROLE, canSubmitLink, canEditKonten, canDeleteKonten, canCancelKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
+import { USER_ROLES, USERS, STAGES, TAHAP_LABELS as STAGE_LABELS, PENDING_IDE, REJECTED_IDE, stepTitle, statusStepTitle } from '@/lib/workflow';
 
 const LOKASI_TYPE_LABELS: Record<string, string> = {
   lokasi: 'Lokasi',
@@ -18,7 +18,7 @@ const LOKASI_TYPE_LABELS: Record<string, string> = {
 
 type Properti = { id: number; nama: string; kota: string };
 type Upload = { id: number; tipe: string; bukti: string; uploader_name: string; created_at: string };
-type Approval = { id: number; tipe: string; tahap: number | null; submission_id: number | null; action: string; alasan: string; foto_revisi: string | null; approver_name: string; created_at: string };
+type Approval = { id: number; tipe: string; tahap: number | null; submission_id: number | null; action: string; fase: 'ide' | 'hasil'; alasan: string; foto_revisi: string | null; approver_name: string; approver_user_id: number; snapshot: Snapshot; created_at: string };
 type LinkSubmission = { id: number; tahap: number; link: string; submitted_by_name: string; created_at: string };
 type TargetInsight = { id: number; nama: string };
 type KontenPlatform = { id: number; nama: string; link_upload: string | null };
@@ -32,9 +32,10 @@ type Konten = {
   catatan: string; referensi_konten: string; materi: string; link_konten: string | null;
   properti: Properti[]; uploads: Upload[]; approvals: Approval[]; link_submissions: LinkSubmission[];
   platforms: KontenPlatform[];
+  created_by: number | null;
+  logs: { id: number; aksi: string; catatan: string | null; user_name: string; created_at: string }[];
 };
 
-const STAGE_LABELS: Record<number, string> = { 1: 'Head Multimedia', 2: 'Head Digital Marketing', 3: 'Manager SMBD' };
 
 function formatDateDMY(s: string | null | undefined): string {
   if (!s) return '-';
@@ -104,6 +105,7 @@ type TimelineEvent = {
   subtitle: string;
   note?: string | null;
   foto?: string | null;
+  snapshot?: Snapshot;
 };
 
 export default function KontenDetailPage() {
@@ -125,7 +127,8 @@ export default function KontenDetailPage() {
   const [submitLink, setSubmitLink] = useState('');
   const [submitLoading, setSubmitLoading] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  const [expandedStage, setExpandedStage] = useState<number | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [openSnapshot, setOpenSnapshot] = useState<string | null>(null);
   const [openFotoKeys, setOpenFotoKeys] = useState<Set<string>>(new Set());
 
   function toggleFoto(key: string) {
@@ -164,11 +167,17 @@ export default function KontenDetailPage() {
   async function doApprove() {
     setApproveLoading(true);
     try {
-      await fetch(`/api/konten/${id}/approve`, {
+      const res = await fetch(`/api/konten/${id}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'approve', alasan: '', approver_user_id: userId }),
       });
+      const data = await res.json();
+      if (res.ok) {
+        const next = STAGES[data.new_status];
+        if (stage?.fase === 'ide') toast(next ? `Ide disetujui. Lanjut ke ${stepTitle(next.fase, next.tahap)}.` : 'Ide disetujui sepenuhnya. Konten menjadi To Do.');
+        else toast(next ? `Disetujui. Lanjut ke ${stepTitle(next.fase, next.tahap)}.` : 'Disetujui. Konten menjadi Waiting Publish.');
+      }
       load();
     } finally {
       setApproveLoading(false);
@@ -185,6 +194,9 @@ export default function KontenDetailPage() {
     });
     setRejectLoading(false);
     if (!res.ok) { setRejectError((await res.json()).error ?? 'Gagal submit'); return; }
+    toast(stage?.fase === 'ide'
+      ? 'Ide konten ditolak. Menunggu penginput memperbaiki dan mengajukan ulang.'
+      : 'Konten ditolak. Menunggu PIC mengunggah link revisi.');
     setRejectModal(false);
     setRejectAlasan('');
     setRejectFoto('');
@@ -249,45 +261,69 @@ export default function KontenDetailPage() {
 
   const status = konten.workflow_status;
   const currentStage = STAGE_BY_ROLE[role];
-  const isPendingApprovalForRole = !!currentStage && status === currentStage.pending;
+  const stage = STAGES[status];
+  const isPendingApprovalForRole = !!stage && stage.role === role;
+  const isCreator = String(konten.created_by) === userId;
   const isOwnerPic = !!konten.pic_name && USER_NAMES[userId] === konten.pic_name;
   const canSubmit = isOwnerPic && canSubmitLink(status);
   const lastRejectApproval = [...konten.approvals].reverse().find(a => a.action === 'reject');
 
-  const PENDING_TAHAP_BY_STATUS: Record<string, number> = {
-    pending_head_multimedia: 1, pending_head_dm: 2, pending_manager_smbd: 3,
-  };
-  const pendingTahap = PENDING_TAHAP_BY_STATUS[status] ?? null;
-  const decidedSubmissionIds = new Set(konten.approvals.map(a => a.submission_id).filter((id): id is number => id != null));
-  const undecidedSubmissions = konten.link_submissions.filter(s => !decidedSubmissionIds.has(s.id));
-  const undecidedSubmission = undecidedSubmissions[undecidedSubmissions.length - 1] ?? null;
-
-  const stageSummaries = [1, 2, 3].map(tahap => {
-    const decisions = konten.approvals.filter(a => a.tahap === tahap).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-    const attempts: { no: number; submission: LinkSubmission | undefined; decision: Approval | null }[] = decisions.map(d => ({
-      no: 0,
-      submission: konten.link_submissions.find(s => s.id === d.submission_id),
-      decision: d,
-    }));
-    if (undecidedSubmission && pendingTahap === tahap) {
-      attempts.push({ no: 0, submission: undecidedSubmission, decision: null });
-    }
-    attempts.forEach((a, i) => { a.no = i + 1; });
-
-    const revisiCount = Math.max(0, attempts.length - 1);
-    const lastAttempt = attempts[attempts.length - 1];
-
-    let label: string, color: string;
-    if (!lastAttempt) { label = 'Belum Diajukan'; color = 'bg-slate-100 text-slate-500'; }
-    else if (!lastAttempt.decision) { label = 'Menunggu Review'; color = 'bg-amber-100 text-amber-700'; }
-    else if (lastAttempt.decision.action === 'approve') { label = 'Disetujui'; color = 'bg-emerald-100 text-emerald-700'; }
-    else { label = 'Ditolak'; color = 'bg-red-100 text-red-700'; }
-
-    return { tahap, label, color, approverLabel: STAGE_LABELS[tahap], attempts, revisiCount };
-  });
   const lokasiCount = konten.properti?.length ?? 0;
 
+  const pendingOrRejectedIde = PENDING_IDE.includes(status) || REJECTED_IDE.includes(status);
+  const hasIde = konten.logs.some(l => l.aksi.startsWith('Ide '));
+  const idePassed = konten.approvals.some(a => a.fase === 'ide' && a.tahap === 2 && a.action === 'approve');
+  const isIdePhase = pendingOrRejectedIde || (status === 'cancelled' && hasIde && !idePassed);
+  const rejectedStage = Object.values(STAGES).find(x => x.rejected === status);
+
+  const decidedSubmissionIds = new Set(konten.approvals.map(a => a.submission_id).filter((x): x is number => x != null));
+  const undecided = konten.link_submissions.filter(x => !decidedSubmissionIds.has(x.id)).pop();
+
+  function buildStages(fase: 'ide' | 'hasil'): Stage[] {
+    const current = stage?.fase === fase ? stage.tahap : rejectedStage?.fase === fase ? rejectedStage.tahap : 0;
+    const passed = fase === 'ide' ? idePassed : status === 'waiting_publish' || status === 'done' || status === 'taken_down';
+    return [1, 2].map(tahap => {
+      const attempts: Attempt[] = konten!.approvals.filter(a => a.fase === fase && a.tahap === tahap).map(a => ({
+        id: `a${a.id}`,
+        approved: a.action === 'approve',
+        note: a.alasan,
+        link: konten!.link_submissions.find(x => x.id === a.submission_id)?.link,
+        foto: a.foto_revisi,
+        snapshot: a.snapshot,
+        at: a.created_at,
+        by: a.approver_name,
+        byPosition: USERS.find(u => u.id === a.approver_user_id)?.label ?? '-',
+      }));
+      const approved = attempts.some(a => a.approved);
+      let label = 'Menunggu', color = 'bg-slate-100 text-slate-500';
+      const ok = 'bg-emerald-100 text-emerald-700';
+      if (fase === 'ide' && !approved && (passed || current > tahap)) label = 'Dilewati';
+      else if (passed) { label = 'Disetujui'; color = ok; }
+      else if (rejectedStage?.fase === fase && current === tahap) { label = 'Ditolak'; color = 'bg-red-100 text-red-700'; }
+      else if (stage?.fase === fase && current === tahap) { label = 'Sedang Ditinjau'; color = 'bg-amber-100 text-amber-700'; }
+      else if (approved || current > tahap) { label = 'Disetujui'; color = ok; }
+      return {
+        tahap, role: STAGE_LABELS[tahap], status: label, color, attempts,
+        names: USERS.filter(u => u.role === STAGES[tahap === 1 ? 'pending_ide_head_dm' : 'pending_ide_manager'].role).map(u => u.name).join(', '),
+      };
+    });
+  }
+
+  const ideStages = buildStages('ide');
+  const hasilStages = buildStages('hasil');
+  const totalRevisi = [...ideStages, ...hasilStages].reduce((sum, x) => sum + x.attempts.filter(a => !a.approved).length, 0);
+
   const timeline: TimelineEvent[] = [
+    ...konten.logs.map((l): TimelineEvent => ({
+      key: `l${l.id}`,
+      created_at: l.created_at,
+      color: 'bg-slate-400',
+      badgeLabel: 'Aktivitas',
+      badgeClass: 'bg-slate-200 text-slate-700',
+      title: l.aksi,
+      subtitle: `Oleh ${formatUserLabel(l.user_name)}`,
+      note: l.catatan,
+    })),
     ...konten.link_submissions.map((s): TimelineEvent => ({
       key: `s${s.id}`,
       created_at: s.created_at,
@@ -311,12 +347,13 @@ export default function KontenDetailPage() {
       key: `a${a.id}`,
       created_at: a.created_at,
       color: a.action === 'approve' ? 'bg-emerald-500' : 'bg-red-500',
-      badgeLabel: `${a.action === 'approve' ? 'Disetujui' : 'Ditolak'} · ${STAGE_LABELS[a.tahap ?? 0] ?? a.tipe}`,
+      badgeLabel: `${a.action === 'approve' ? 'Disetujui' : 'Ditolak'} · ${a.fase === 'ide' ? 'Ide' : 'Hasil'} · ${STAGE_LABELS[a.tahap ?? 0] ?? a.tipe}`,
       badgeClass: a.action === 'approve' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700',
       title: a.action === 'approve' ? 'Approval disetujui' : 'Approval ditolak, perlu revisi',
       subtitle: `Oleh ${formatUserLabel(a.approver_name)}`,
       note: a.alasan || undefined,
       foto: a.foto_revisi,
+      snapshot: a.snapshot,
     })),
   ].sort((x, y) => new Date(x.created_at).getTime() - new Date(y.created_at).getTime());
 
@@ -339,19 +376,27 @@ export default function KontenDetailPage() {
             </p>
           </div>
           <div className="flex gap-2 shrink-0">
-            {canEditKonten(status) && (
+            {canEditKonten(status, role, isCreator) && (
               <button
                 onClick={() => router.push(`/konten/${id}/edit`)}
                 className="px-4 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
               >
-                Edit
+                {REJECTED_IDE.includes(status) ? 'Ajukan Ulang Ide' : 'Edit'}
               </button>
             )}
-            {canDeleteKonten(status) && (
+            {isIdePhase && canCancelKonten(status, role) && (
+              <button
+                onClick={() => setCancelOpen(true)}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-white hover:bg-red-50 text-red-600 border border-red-300 transition-colors cursor-pointer"
+              >
+                Cancel Ide
+              </button>
+            )}
+            {canDeleteKonten(role) && (
               <button
                 onClick={async () => {
                   if (!window.confirm('Hapus konten ini? Tindakan tidak bisa dibatalkan.')) return;
-                  await fetch(`/api/konten/${id}`, { method: 'DELETE' });
+                  await fetch(`/api/konten/${id}?user_id=${userId}`, { method: 'DELETE' });
                   router.push('/konten');
                 }}
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer"
@@ -556,7 +601,7 @@ export default function KontenDetailPage() {
                       <p className="text-xs text-slate-400 mb-2">
                         {isPendingApprovalStatus(status)
                           ? 'Mengganti link ini tidak dihitung sebagai percobaan/revisi baru, selama belum ada keputusan approval.'
-                          : <>Link akan tercatat di tabel &quot;Ringkasan Approval per Tahap&quot; di bawah.</>}
+                          : <>Link akan tercatat di tabel &quot;Ringkasan Approval Pengerjaan&quot; di bawah.</>}
                       </p>
                       {submitError && (
                         <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-2">{submitError}</p>
@@ -695,106 +740,17 @@ export default function KontenDetailPage() {
             </div>
           </Section>
 
-          <Section title="Ringkasan Approval per Tahap" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>}>
-            <div className="overflow-hidden rounded-lg border border-slate-200">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-blue-900 text-white text-left">
-                    <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide w-14">Tahap</th>
-                    <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide">Approver</th>
-                    <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide">Total Revisi</th>
-                    <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide">Status</th>
-                    <th className="px-3 py-2 font-semibold text-xs uppercase tracking-wide w-8"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {stageSummaries.map(s => {
-                    const isOpen = expandedStage === s.tahap;
-                    const hasAttempts = s.attempts.length > 0;
-                    return (
-                      <Fragment key={s.tahap}>
-                        <tr
-                          onClick={() => hasAttempts && setExpandedStage(isOpen ? null : s.tahap)}
-                          className={hasAttempts ? 'cursor-pointer hover:bg-slate-50' : ''}
-                        >
-                          <td className="px-3 py-2.5 text-slate-500 align-top">{s.tahap}</td>
-                          <td className="px-3 py-2.5 text-slate-700 font-medium align-top whitespace-nowrap">{s.approverLabel}</td>
-                          <td className="px-3 py-2.5 align-top whitespace-nowrap">
-                            {s.revisiCount > 0 ? <span className="text-red-600 font-semibold">{s.revisiCount}</span> : <span className="text-slate-400">-</span>}
-                          </td>
-                          <td className="px-3 py-2.5 align-top whitespace-nowrap">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${s.color}`}>{s.label}</span>
-                          </td>
-                          <td className="px-3 py-2.5 align-top text-slate-400">
-                            {hasAttempts && (
-                              <svg className={`w-4 h-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                              </svg>
-                            )}
-                          </td>
-                        </tr>
-                        {isOpen && (
-                          <tr>
-                            <td colSpan={5} className="px-3 py-3 bg-slate-50">
-                              <div className="space-y-2.5">
-                                {s.attempts.map(a => (
-                                  <div key={a.submission?.id ?? a.no} className="bg-white border border-slate-200 rounded-lg px-3 py-2.5">
-                                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                                      <span className="text-xs font-semibold text-slate-500">Percobaan {a.no}</span>
-                                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
-                                        !a.decision ? 'bg-amber-100 text-amber-700'
-                                        : a.decision.action === 'approve' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
-                                      }`}>
-                                        {!a.decision ? 'Menunggu Review' : a.decision.action === 'approve' ? 'Disetujui' : 'Ditolak'}
-                                      </span>
-                                    </div>
-                                    {a.submission && (
-                                      <>
-                                        <a
-                                          href={a.submission.link.startsWith('http') ? a.submission.link : `https://${a.submission.link}`}
-                                          target="_blank" rel="noopener noreferrer"
-                                          className="text-blue-600 hover:underline text-sm flex items-center gap-1 break-all mt-1"
-                                        >
-                                          🔗 {a.submission.link}
-                                        </a>
-                                        <p className="text-slate-400 text-xs mt-1">
-                                          Diajukan {formatDateTime(a.submission.created_at)} oleh {formatUserLabel(a.submission.submitted_by_name)}
-                                        </p>
-                                      </>
-                                    )}
-                                    {a.decision && (
-                                      <p className="text-slate-400 text-xs">
-                                        {a.decision.action === 'approve' ? 'Disetujui' : 'Ditolak'} {formatDateTime(a.decision.created_at)} oleh {formatUserLabel(a.decision.approver_name)}
-                                      </p>
-                                    )}
-                                    {a.decision?.action === 'reject' && (
-                                      <div className="mt-1.5 pt-1.5 border-t border-slate-100">
-                                        <p className="text-sm text-red-600">{a.decision.alasan}</p>
-                                        {a.decision.foto_revisi && (
-                                          a.decision.foto_revisi.startsWith('data:') ? (
-                                            // eslint-disable-next-line @next/next/no-img-element
-                                            <img src={a.decision.foto_revisi} alt="Foto revisi" className="mt-1.5 max-h-32 rounded-lg border border-slate-200" />
-                                          ) : (
-                                            <a href={a.decision.foto_revisi.startsWith('http') ? a.decision.foto_revisi : `https://${a.decision.foto_revisi}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">
-                                              📷 Lihat Foto
-                                            </a>
-                                          )
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+          {(isIdePhase || hasIde) && (
+          <Section title="Ringkasan Approval Ide" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>}>
+            <ApprovalSummary stages={ideStages} formatDate={formatDateTime} />
           </Section>
+          )}
+
+          {!isIdePhase && (
+          <Section title="Ringkasan Approval Pengerjaan" icon={<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>}>
+            <ApprovalSummary stages={hasilStages} formatDate={formatDateTime} />
+          </Section>
+          )}
 
           {isPendingApprovalForRole && (
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex justify-end gap-2">
@@ -811,7 +767,7 @@ export default function KontenDetailPage() {
                 className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
-                {approveLoading ? 'Menyimpan...' : `Approve (${currentStage?.label ?? ''})`}
+                {approveLoading ? 'Menyimpan...' : `Approve ${stage?.fase === 'ide' ? 'Ide' : 'Hasil'} (${currentStage?.label ?? ''})`}
               </button>
             </div>
           )}
@@ -830,10 +786,23 @@ export default function KontenDetailPage() {
             <div className="p-5 text-center">
               <StatusBadge status={status} />
               <p className="text-slate-400 text-xs mt-3">Status terakhir dari jadwal konten ini.</p>
+              {REJECTED_IDE.includes(status) && isCreator && (
+                <button
+                  onClick={() => router.push(`/konten/${id}/edit`)}
+                  className="mt-3 w-full px-4 py-2 text-sm font-semibold rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white cursor-pointer"
+                >
+                  ↻ Revisi &amp; Ajukan Ulang Ide
+                </button>
+              )}
               {isRejectedStatus(status) && lastRejectApproval && (
                 <div className="mt-3 text-left bg-red-50 border border-red-200 rounded-lg px-3 py-2.5">
-                  <p className="text-xs font-semibold text-red-700 mb-0.5">Perlu Revisi ({STAGE_LABELS[lastRejectApproval.tahap ?? 0]}):</p>
-                  <p className="text-xs text-red-600">{lastRejectApproval.alasan}</p>
+                  <p className="text-xs font-semibold text-red-700">Ditolak pada {statusStepTitle(status)}:</p>
+                  <p className="text-xs text-red-600 italic mt-1">&quot;{lastRejectApproval.alasan}&quot;</p>
+                  <p className="text-xs text-red-600 mt-2">
+                    {REJECTED_IDE.includes(status)
+                      ? 'Penginput memperbaiki ide lewat tombol Revisi & Ajukan Ulang Ide, lalu approval mengulang dari tahap pertama.'
+                      : 'Silakan perbaiki materi lalu upload link baru untuk mengulang approval dari Tahap 1.'}
+                  </p>
                 </div>
               )}
             </div>
@@ -866,7 +835,7 @@ export default function KontenDetailPage() {
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-slate-400">Total Revisi</span>
-                <span className="font-medium text-slate-700">{stageSummaries.reduce((sum, s) => sum + s.revisiCount, 0)}</span>
+                <span className="font-medium text-slate-700">{totalRevisi}</span>
               </div>
             </div>
           </div>
@@ -898,6 +867,12 @@ export default function KontenDetailPage() {
                             <p className="text-xs text-amber-700 italic">&quot;{ev.note}&quot;</p>
                           </div>
                         )}
+                        {ev.snapshot && (
+                          <div>
+                            <SnapshotButton open={openSnapshot === ev.key} onClick={() => setOpenSnapshot(openSnapshot === ev.key ? null : ev.key)} />
+                            {openSnapshot === ev.key && <SnapshotPanel snapshot={ev.snapshot} />}
+                          </div>
+                        )}
                         {ev.foto && (
                           <div className="mt-1.5">
                             <button
@@ -926,6 +901,10 @@ export default function KontenDetailPage() {
           </div>
         </div>
       </div>
+
+      {cancelOpen && (
+        <CancelModal kontenId={konten.id} userId={userId} ide onClose={() => setCancelOpen(false)} onDone={load} />
+      )}
 
       {/* Reject Modal */}
       {rejectModal && (

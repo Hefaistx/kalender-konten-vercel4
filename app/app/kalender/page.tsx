@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { STATUSES } from '@/lib/workflow';
 import StatusBadge from '../components/StatusBadge';
 import { formatPicLabel } from '@/lib/pic-utils';
 
@@ -475,20 +476,7 @@ export default function KalenderPage() {
               const isToday = dateStr === todayStr;
               const dayItems = kontenList.filter(k => localDateStr(k.tanggal_tayang) === dateStr);
               const hasKonten = dayItems.length > 0;
-              const STATUS_LABELS: [string, string][] = [
-                ['to_do', 'To-Do'],
-                ['on_progress', 'On-Progress'],
-                ['waiting_publish', 'Waiting Publish'],
-                ['pending_head_multimedia', 'Pending Head Multimedia'],
-                ['pending_head_dm', 'Pending Head Digital Marketing'],
-                ['pending_manager_smbd', 'Pending Manager SMBD'],
-                ['done', 'Done'],
-                ['cancelled', 'Cancelled'],
-                ['rejected_head_multimedia', 'Rejected - Head Multimedia'],
-                ['rejected_head_dm', 'Rejected - Head Digital Marketing'],
-                ['rejected_manager_smbd', 'Rejected - Manager SMBD'],
-                ['taken_down', 'Taken Down'],
-              ];
+              const STATUS_LABELS: [string, string][] = STATUSES.map(s => [s.key, s.label]);
               const statusCounts = STATUS_LABELS.map(([key, label]) => ({
                 label,
                 count: dayItems.filter(k => k.workflow_status === key).length,

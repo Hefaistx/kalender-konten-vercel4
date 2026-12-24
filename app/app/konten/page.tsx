@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import StatusBadge from '../components/StatusBadge';
-import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, canDeleteKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
+import { formatPicLabel, PIC_JABATAN, APPROVAL_ROLES, USER_NAMES, canSubmitLink, canEditKonten, canDeleteKonten, canCancelKonten, isRejectedStatus, isPendingApprovalStatus } from '@/lib/pic-utils';
 import LokasiFilterPicker, { type LokasiFilterState, EMPTY_LOKASI_FILTER } from '../components/LokasiFilterPicker';
 
 type Konten = {
@@ -11,7 +11,7 @@ type Konten = {
   judul: string;
   tanggal_tayang: string;
   tanggal_produksi: string | null;
-  workflow_status: string;
+  workflow_status: string; created_by: number | null;
   pic_name: string | null;
   platform_nama: string | null;
   platform_id: number;
@@ -31,24 +31,18 @@ type Konten = {
 
 type Platform = { id: number; nama: string };
 
+import CancelModal from '../components/CancelModal';
+import { toast } from '../components/Toast';
+import { STATUSES, STATUS_LABELS, USERS, USER_ROLES, CREATOR_ROLES, PENDING_IDE, REJECTED_IDE, PENDING_HASIL, REJECTED_HASIL } from '@/lib/workflow';
+// Beberapa key internal berbagi satu label ("Pending Approval" / "Rejected").
+const STATUS_COLUMNS = STATUSES.filter((s, i) => STATUSES.findIndex(x => x.label === s.label) === i);
 const STATUS_OPTIONS = [
   { value: '', label: 'Semua Status' },
-  { value: 'to_do', label: 'To-Do' },
-  { value: 'on_progress', label: 'On Progress' },
-  { value: 'pending_head_multimedia', label: 'Pending Head Multimedia' },
-  { value: 'rejected_head_multimedia', label: 'Rejected - Head Multimedia' },
-  { value: 'pending_head_dm', label: 'Pending Head Digital Marketing' },
-  { value: 'rejected_head_dm', label: 'Rejected - Head Digital Marketing' },
-  { value: 'pending_manager_smbd', label: 'Pending Manager SMBD' },
-  { value: 'rejected_manager_smbd', label: 'Rejected - Manager SMBD' },
-  { value: 'waiting_publish', label: 'Waiting Publish' },
-  { value: 'done', label: 'Done' },
-  { value: 'cancelled', label: 'Cancelled' },
-  { value: 'taken_down', label: 'Taken Down' },
+  ...STATUS_COLUMNS.map(s => ({ value: s.label, label: s.label })),
 ];
 
-const REJECTED_STATUSES = ['rejected_head_multimedia', 'rejected_head_dm', 'rejected_manager_smbd'];
-const PENDING_APPROVAL_STATUSES = ['pending_head_multimedia', 'pending_head_dm', 'pending_manager_smbd'];
+const REJECTED_STATUSES = [...REJECTED_IDE, ...REJECTED_HASIL];
+const PENDING_APPROVAL_STATUSES = [...PENDING_IDE, ...PENDING_HASIL];
 
 const STATUS_TABS = [
   { value: '', label: 'Semua' },
@@ -67,20 +61,6 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50];
 const selCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 pr-9 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none';
 const inpCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent';
 
-const STATUS_LABELS: Record<string, string> = {
-  to_do: 'To-Do',
-  on_progress: 'On Progress',
-  pending_head_multimedia: 'Pending Head Multimedia',
-  rejected_head_multimedia: 'Rejected - Head Multimedia',
-  pending_head_dm: 'Pending Head Digital Marketing',
-  rejected_head_dm: 'Rejected - Head Digital Marketing',
-  pending_manager_smbd: 'Pending Manager SMBD',
-  rejected_manager_smbd: 'Rejected - Manager SMBD',
-  waiting_publish: 'Waiting Publish',
-  done: 'Done',
-  cancelled: 'Cancelled',
-  taken_down: 'Taken Down',
-};
 
 const PIC_FILTER_OPTIONS = Object.keys(PIC_JABATAN);
 
@@ -136,28 +116,9 @@ const EXCEL_HEADERS = [
   'JENIS KONTEN', 'KONTEN', 'PIC', 'TARGET INSIGHT', 'MATERI', 'STATUS', 'LINK KONTEN',
 ];
 
-const SUMMARY_STATUS_KEYS = [
-  { key: 'to_do', label: 'To-Do' },
-  { key: 'on_progress', label: 'On Progress' },
-  { key: 'pending_head_multimedia', label: 'Pending Head Multimedia' },
-  { key: 'pending_head_dm', label: 'Pending Head Digital Marketing' },
-  { key: 'pending_manager_smbd', label: 'Pending Manager SMBD' },
-  { key: 'waiting_publish', label: 'Waiting Publish' },
-  { key: 'done', label: 'Done' },
-  { key: 'cancelled', label: 'Cancelled' },
-  { key: 'rejected_head_multimedia', label: 'Rejected - Head Multimedia' },
-  { key: 'rejected_head_dm', label: 'Rejected - Head Digital Marketing' },
-  { key: 'rejected_manager_smbd', label: 'Rejected - Manager SMBD' },
-];
+const SUMMARY_STATUS_KEYS = STATUS_COLUMNS;
 
-const EXPORTER_NAMES: Record<string, string> = {
-  '1': 'Anggri - Tim Video',
-  '2': 'Putri - Tim Desain',
-  '3': 'Sikin - Tim Desain',
-  '4': 'Fadli Hartanto - Manager SMBD',
-  '5': 'Ridlo S. Nugroho - Head Multimedia',
-  '6': 'Saskia Ekky - Head Digital Marketing',
-};
+const EXPORTER_NAMES: Record<string, string> = Object.fromEntries(USERS.map(u => [String(u.id), `${u.name} - ${u.label}`]));
 
 const HARI_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const BULAN_NAMES_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -194,7 +155,7 @@ function buildSummaryData(rows: Konten[], jenisKontenList: string[], akunList: s
     return {
       akun,
       jkCounts: jkKeys.map(jk => akunRows.filter(r => r.jenis_konten_nama === jk).length),
-      statusCounts: SUMMARY_STATUS_KEYS.map(s => akunRows.filter(r => r.workflow_status === s.key).length),
+      statusCounts: SUMMARY_STATUS_KEYS.map(s => akunRows.filter(r => STATUS_LABELS[r.workflow_status] === s.label).length),
       platformCounts: platformKeys.map(p => akunRows.filter(r => r.platform_nama === p).length),
       kontenCounts: kontenKeys.map(k => akunRows.filter(r => r.tipe_konten_nama === k).length),
       picCounts: picKeys.map(p => akunRows.filter(r => r.pic_name === p).length),
@@ -567,7 +528,7 @@ export default function KontenPage() {
 
   // Action states
   const [mulaiLoading, setMulaiLoading] = useState<Set<number>>(new Set());
-  const [cancelLoading, setCancelLoading] = useState<Set<number>>(new Set());
+  const [cancelTarget, setCancelTarget] = useState<{ id: number; ide: boolean } | null>(null);
   const [takedownLoading, setTakedownLoading] = useState<Set<number>>(new Set());
   const [uploadModal, setUploadModal] = useState<{ id: number; tipe: 'sosmed' } | null>(null);
   const [uploadLinks, setUploadLinks] = useState<Record<number, string>>({});
@@ -591,7 +552,7 @@ export default function KontenPage() {
 
   useEffect(() => {
     const id = localStorage.getItem('active_user_id');
-    const roles: Record<string, string> = { '1': 'tim_multimedia', '2': 'tim_sosmed', '3': 'tim_sosmed', '4': 'manager_smbd', '5': 'head_multimedia', '6': 'head_dm' };
+    const roles = USER_ROLES;
     setUserId(id ?? '');
     setRole(roles[id ?? ''] ?? '');
 
@@ -612,7 +573,7 @@ export default function KontenPage() {
 
   async function doDelete(id: number) {
     if (!window.confirm('Hapus konten ini?')) return;
-    const res = await fetch(`/api/konten/${id}`, { method: 'DELETE' });
+    const res = await fetch(`/api/konten/${id}?user_id=${userId}`, { method: 'DELETE' });
     if (!res.ok) { window.alert('Gagal menghapus konten. Coba lagi.'); return; }
     loadList();
   }
@@ -623,7 +584,7 @@ export default function KontenPage() {
     const res = await fetch(`/api/konten/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workflow_status: 'on_progress' }),
+      body: JSON.stringify({ workflow_status: 'on_progress', user_id: userId }),
     });
     setMulaiLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
     if (!res.ok) {
@@ -652,27 +613,6 @@ export default function KontenPage() {
       }
     } finally {
       setTakedownLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
-    }
-  }
-
-  async function doCancel(id: number) {
-    if (cancelLoading.has(id)) return;
-    if (!window.confirm('Batalkan konten ini? Status akan berubah jadi Cancelled dan tidak bisa diedit.')) return;
-    setCancelLoading(prev => new Set(prev).add(id));
-    try {
-      const res = await fetch(`/api/konten/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workflow_status: 'cancelled' }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        window.alert(data.error ? `Gagal: ${data.error}` : 'Gagal membatalkan konten. Coba lagi.');
-      } else {
-        loadList();
-      }
-    } finally {
-      setCancelLoading(prev => { const s = new Set(prev); s.delete(id); return s; });
     }
   }
 
@@ -750,7 +690,7 @@ export default function KontenPage() {
     } else if (activeTab !== '') {
       if (k.workflow_status !== activeTab) return false;
     } else {
-      if (f.status && k.workflow_status !== f.status) return false;
+      if (f.status && STATUS_LABELS[k.workflow_status] !== f.status) return false;
     }
     if (f.platform && !k.platform_nama?.split(', ').includes(f.platform)) return false;
     if (f.tanggalDari && toLocalDateStr(k.tanggal_tayang) < f.tanggalDari) return false;
@@ -842,13 +782,13 @@ export default function KontenPage() {
             </svg>
             Export Excel
           </button>
-          {role && role !== 'tim_sosmed' && (
+          {CREATOR_ROLES.includes(role) && (
             <Link href="/konten/new"
               className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
               </svg>
-              Tambahkan Konten
+              {role === 'tim_multimedia' ? 'Ajukan Ide Konten' : 'Tambahkan Konten'}
             </Link>
           )}
         </div>
@@ -1146,19 +1086,21 @@ export default function KontenPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                       </svg>
                     </Link>
-                    {canEditKonten(k.workflow_status) && (
+                    {canEditKonten(k.workflow_status, role, String(k.created_by) === userId) && (
                       <Link
                         href={`/konten/${k.id}/edit`}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                        title="Edit"
+                        title={REJECTED_IDE.includes(k.workflow_status) ? 'Revisi & Ajukan Ulang Ide' : 'Edit'}
                         aria-label={`Edit konten: ${k.materi ?? k.id}`}
                       >
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                          <path strokeLinecap="round" strokeLinejoin="round" d={REJECTED_IDE.includes(k.workflow_status)
+                            ? 'M4 4v5h5M20 20v-5h-5M5 9a8 8 0 0113-3l2 3M19 15a8 8 0 01-13 3l-2-3'
+                            : 'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z'} />
                         </svg>
                       </Link>
                     )}
-                    {canDeleteKonten(k.workflow_status) && (
+                    {canDeleteKonten(role) && (
                     <button
                       onClick={() => doDelete(k.id)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
@@ -1170,10 +1112,9 @@ export default function KontenPage() {
                       </svg>
                     </button>
                     )}
-                    {APPROVAL_ROLES.includes(role) && !['cancelled', 'done', 'taken_down'].includes(k.workflow_status) && (
+                    {canCancelKonten(k.workflow_status, role) && (
                       <button
-                        onClick={() => doCancel(k.id)}
-                        disabled={cancelLoading.has(k.id)}
+                        onClick={() => setCancelTarget({ id: k.id, ide: PENDING_IDE.includes(k.workflow_status) || REJECTED_IDE.includes(k.workflow_status) })}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-orange-600 hover:bg-orange-50 transition-colors cursor-pointer disabled:opacity-50"
                         title="Cancel"
                         aria-label={`Cancel konten: ${k.materi ?? k.id}`}
@@ -1369,6 +1310,10 @@ export default function KontenPage() {
             </button>
           </div>
         </div>
+      )}
+      {cancelTarget && (
+        <CancelModal kontenId={cancelTarget.id} userId={userId} ide={cancelTarget.ide}
+          onClose={() => setCancelTarget(null)} onDone={loadList} />
       )}
     </div>
   );

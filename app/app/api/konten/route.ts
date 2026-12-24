@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { CREATOR_ROLES, initialIdeStatus } from '@/lib/workflow';
 
 export async function GET() {
   try {
@@ -50,8 +51,26 @@ export async function POST(req: NextRequest) {
       akun_id, platform_ids, jenis_konten_id, tipe_konten_id,
       target_insight_ids,
       tipe_lokasi, lokasi_kota, properti_ids,
-      pic_id, catatan, referensi_konten, materi,
+      catatan, referensi_konten, materi, user_id,
     } = body;
+    let { pic_id } = body;
+
+    const users = await query<{ name: string; role: string }>(`SELECT name, role FROM users WHERE id=$1`, [user_id || 0]);
+    const user = users[0];
+    if (!user || !CREATOR_ROLES.includes(user.role)) {
+      return NextResponse.json({ error: 'Anda tidak berwenang menginput konten' }, { status: 403 });
+    }
+    // Staff: PIC selalu dirinya sendiri, jenis konten hanya yang dia pegang.
+    if (user.role === 'tim_multimedia') {
+      const own = await query<{ id: number }>(
+        `SELECT p.id FROM master_pic p JOIN master_jenis_konten_pic jp ON jp.pic_id = p.id
+         WHERE p.nama = $1 AND jp.jenis_konten_id = $2`,
+        [user.name, jenis_konten_id || 0]
+      );
+      if (!own.length) return NextResponse.json({ error: 'Anda belum terdaftar sebagai PIC untuk jenis konten ini' }, { status: 400 });
+      pic_id = own[0].id;
+    }
+    const status = initialIdeStatus(user.role);
 
     if (!judul?.trim() || !tanggal_tayang) {
       return NextResponse.json({ error: 'Judul dan tanggal tayang wajib diisi' }, { status: 400 });
@@ -71,8 +90,8 @@ export async function POST(req: NextRequest) {
          (judul, tanggal_tayang, tanggal_produksi,
           akun_id, jenis_konten_id, tipe_konten_id,
           pic_id, tipe_lokasi, lokasi_kota,
-          catatan, referensi_konten, materi, workflow_status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+          catatan, referensi_konten, materi, workflow_status, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
       [
         judul.trim(), tanggal_tayang,
         tanggal_produksi || null,
@@ -81,11 +100,13 @@ export async function POST(req: NextRequest) {
         pic_id,
         tipe_lokasi || null, lokasi_kota || null,
         catatan || null, referensi_konten || null, materi || null,
-        'to_do',
+        status, user_id,
       ]
     );
 
     const konten = rows[0] as { id: number };
+    await query(`INSERT INTO konten_log (konten_id, user_id, aksi) VALUES ($1,$2,$3)`,
+      [konten.id, user_id, status === 'to_do' ? 'Konten dibuat (tanpa approval)' : 'Ide diajukan']);
 
     for (const pid of platform_ids) {
       await query(`INSERT INTO konten_platform (konten_id, platform_id) VALUES ($1,$2)`, [konten.id, pid]);
